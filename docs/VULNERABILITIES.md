@@ -119,6 +119,26 @@ The sensor (`sensor/runtime_sensor/inventory.py`) reports the host's packages ev
 
 OSV evaluates the version ranges itself (distribution version semantics). Advisories are turned into one vulnerability per CVE they list (`upstream` / `aliases`), with the fixed version from the advisory. The vulnerability keeps the binary package names (`libssl3` for the `openssl` source package), so the sensor's existing `library_loaded` events mark it **in use at runtime**, the risk score uses the asset's exposure and data access, and **attack paths** treat an in-use CVSS ≥ 7 vulnerability on a workload as an exploitable hop - exactly like the simulated data.
 
+## Confidence ("How sure are we?")
+
+Every vulnerability carries a `confidence` label (column `vulnerabilities.confidence`, set by the matcher, shown in the
+**Confidence** column of the Vulnerabilities tab, filterable with `?confidence=`, counted by `GET /api/vulnerabilities/summary`).
+It never changes the risk score. The mapping (`app/vulnmatch/confidence.py`):
+
+| Label | Meaning | Which rows |
+|---|---|---|
+| **Confirmed** (green) | The exact installed version was read from the device or the cloud account. | NVD matches of laptop software and the OS build read by the endpoint agent; OSV matches of Linux packages read by the Linux agent or the runtime sensor; network device firmware read by a network scan / collector; end-of-life runtimes read from the cloud configuration; cloud connector findings. |
+| **From banner** (amber) | The version is what a network service announces. Linux vendors often fix flaws without changing that number. | `source = external`: CVEs the attack-surface scan matched to a banner or an HTTP header and listed on a linked cloud asset. |
+| **Inferred** (grey) | Matched on the product name, with no reliable version. | A match whose installed version is empty or unknown (`confidence.from_version`). The matcher needs a version to match at all (`cpe.py` never matches a product without one), so real rows are rarely inferred today; the label is the safe default for a future name-only match. |
+
+Demo data (`source = simulated`) gets a stable, realistic mix (about 6 in 10 confirmed, 3 in 10 from a banner, 1 in 10
+inferred). The migration backfills existing rows the same way. The sub-line under the pill says how the version was learned
+("Package read by agent", "Installed app read by agent", "Read from cloud account", "Version announced by the server",
+"May already be patched by your Linux vendor" for OpenSSH-like packages, "Matched on product name only").
+
+Other filters added with it: **Changed** (`?changed=new_7|new_30|fixed_7|fixed_30`: first seen / resolved in the last N days;
+"fixed" implies status resolved) and status **Accepted** (see [RISK_OVERRIDES.md](RISK_OVERRIDES.md)).
+
 ## Fixes and guidance
 
 Every CVE in the console links to a detail page (`/vulnerabilities/<CVE>`) and each device's **Vulnerabilities** tab groups its CVEs by the fix that closes them. This is **guidance only**: nothing installs, changes a device or queues an agent command. The console shows steps, read-only checks and links (for example to the device's *OS updates* tab).

@@ -4,8 +4,10 @@ import type { Vulnerability, VulnStatus } from "../api";
 import { fmtAgo, fmtTime, TYPE_LABEL } from "../lib/format";
 import { SEV_RANK, useSort, type SortState } from "../lib/useSort";
 import { SOURCE_LABEL } from "../lib/vulns";
-import { Card, NameCell, NumCell, None, Pill, PillRow, RiskBar, Table, TextCell, type PillTone } from "./ui";
+import { ConfidenceCell } from "./confidence";
+import { Button, Card, NameCell, NumCell, None, Pill, PillRow, RiskBar, Table, TextCell, type PillTone } from "./ui";
 
+const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 const SEV_TONE: Record<string, PillTone> = { critical: "critical", high: "high", medium: "medium", low: "neutral" };
 
 /** One-word flags: In use, Internet, Data, Exploited. */
@@ -38,10 +40,13 @@ export function VulnTable({
   onAsset,
   showTarget = true,
   serverSort,
+  onHandle,
 }: {
   rows: Vulnerability[];
   onAsset?: (assetId: string) => void;
   showTarget?: boolean;
+  /** Analysts: opens "Handle this finding" (accept the risk or change the severity, until a date) for a row. */
+  onHandle?: (v: Vulnerability) => void;
   /** When the API sorts the whole result (the Vulnerabilities page) its sort state is passed in; otherwise the loaded rows sort here. */
   serverSort?: { sort: SortState; onSort: (key: string) => void };
 }) {
@@ -68,8 +73,10 @@ export function VulnTable({
     ...(showTarget ? [{ label: "Affected", sort: "affected", w: 220 }] : []),
     { label: "Score", sort: "cvss", w: 80, align: "right" as const },
     { label: "Flags", w: 190 },
+    { label: "Confidence", w: 210 },
     { label: "Risk", sort: "risk", w: 130 },
     { label: "Fix", sort: "fixed", w: 120 },
+    ...(onHandle ? [{ label: "", w: 90 }] : []),
   ];
   return (
     <Table tableId="vulns" head={head} sort={sorted.sort} onSort={sorted.onSort} noun="vulnerabilities" pageSize={50} rowCount={rows.length}>
@@ -89,6 +96,10 @@ export function VulnTable({
             <PillRow>
               <Pill tone={SEV_TONE[v.priority] ?? "neutral"}>{v.priority[0].toUpperCase() + v.priority.slice(1)}</Pill>
               {v.status === "resolved" && <Pill tone="good" title={v.resolved_at ? fmtTime(v.resolved_at) : undefined}>{statusLabel("resolved")}</Pill>}
+              {v.status === "accepted" && <Pill tone="info" title="Accepted risk: not counted as open, until its end date">Accepted</Pill>}
+              {v.original_severity && (
+                <Pill title="Severity changed by your team, until its end date">{`${cap(v.original_severity)} → ${cap(v.severity)}`}</Pill>
+              )}
             </PillRow>
           </td>
           <td className="px-3 py-2">
@@ -109,15 +120,23 @@ export function VulnTable({
             </td>
           )}
           <td className="px-3 py-2">
-            <NumCell value={v.cvss.toFixed(1)} title={`${v.severity}${v.epss != null ? ` · ${(v.epss * 100).toFixed(0)}% chance of being exploited in the next 30 days` : ""}`} />
+            <NumCell value={v.cvss.toFixed(1)} title={`${v.original_severity ? `${v.original_severity} changed to ${v.severity}` : v.severity}${v.epss != null ? ` · ${(v.epss * 100).toFixed(0)}% chance of being exploited in the next 30 days` : ""}`} />
           </td>
           <td className="px-3 py-2">
             <RuntimeContext v={v} />
           </td>
           <td className="px-3 py-2">
+            <ConfidenceCell v={v} />
+          </td>
+          <td className="px-3 py-2">
             <RiskBar value={v.risk_score} />
           </td>
           <td className="px-3 py-2">{v.fixed_version ? <TextCell mono>{v.fixed_version}</TextCell> : <None />}</td>
+          {onHandle && (
+            <td className="px-3 py-2 text-right">
+              {v.status === "open" && !v.override_id && <Button onClick={() => onHandle(v)}>Handle</Button>}
+            </td>
+          )}
         </tr>
       ))}
     </Table>

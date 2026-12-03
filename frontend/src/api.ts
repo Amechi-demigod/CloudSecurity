@@ -126,7 +126,14 @@ export interface Vulnerability {
   last_seen?: string | null;
   resolved_at?: string | null;
   evidence?: Record<string, unknown> | null;
+  /** How sure the match is: read from the device / cloud account, announced by a service, or matched on the name. */
+  confidence?: VulnConfidence;
+  /** The scanner's severity, when the team changed it ("High → Low"). */
+  original_severity?: Severity | null;
+  override_id?: string | null;
 }
+
+export type VulnConfidence = "confirmed" | "banner" | "inferred";
 
 export interface VulnByCve {
   cve_id: string;
@@ -1590,6 +1597,9 @@ export const api = {
     request<VulnByCve[]>(`/api/vulnerabilities/by-cve${qs(f)}`),
   vulnBySoftware: (f: Record<string, string | boolean | undefined> = {}) =>
     request<VulnBySoftware[]>(`/api/vulnerabilities/by-software${qs(f)}`),
+  /** Counts of the current filter by confidence (the confidence filter itself is left out). */
+  vulnSummary: (f: Record<string, string | boolean | undefined> = {}) =>
+    request<{ total: number; by_confidence: Record<VulnConfidence, number> }>(`/api/vulnerabilities/summary${qs(f)}`),
   vulnStatus: () => request<VulnStatus>("/api/vulnerabilities/status"),
   /** Analyst: queue every device / asset for matching now. */
   vulnRematch: () => request<{ queued: number; worker_running: boolean }>("/api/vulnerabilities/rematch", { method: "POST" }),

@@ -18,24 +18,27 @@ from sqlalchemy.orm import Session
 from .. import config, modules, tenancy
 from .. import db as dbmod
 from ..auth import audit
+from ..engine import overrides as ovr
 from ..locks import advisory_lock
 from ..models import (
     Asset,
     ExternalDispute,
     ExternalFinding,
+    ExternalFindingEvent,
     ExternalHost,
     ExternalReport,
     ExternalScan,
     ExternalSettings,
     ExternalTarget,
     Organization,
+    RiskOverride,
     User,
     Vulnerability,
     new_id,
     utcnow,
 )
 from ..notifications import external_source
-from ..services import vuln_sla
+from ..services import risk_overrides, vuln_sla
 from . import catalog, cve, dnsclient, engine, guard, rules
 from .net import Net
 
@@ -266,6 +269,19 @@ def set_window(db: Session, t: ExternalTarget, start: int | None, end: int | Non
           start=start, end=end)
 
 
+SCAN_PROFILES = ("quick", "standard", "deep")
+
+
+def set_scan_profile(db: Session, t: ExternalTarget, profile: str, actor: User, ip: str | None) -> None:
+    if profile not in SCAN_PROFILES:
+        raise ExternalError("scan_profile must be quick, standard or deep")
+    if profile == "deep":
+        raise ExternalError("Deep scans are coming soon")
+    t.scan_profile = profile
+    audit(db, "external_target_scan_profile_updated", actor=actor, target=f"external_target:{t.value}", ip=ip,
+          profile=profile)
+
+
 def in_window(t: ExternalTarget, now: datetime) -> bool:
     s, e = t.window_start_hour, t.window_end_hour
     if s is None or e is None or s == e:
@@ -297,8 +313,9 @@ class Busy(ExternalError):
     pass
 
 
-def build_plan(db: Session, now: datetime, only_host: str | None = None, only_target: str | None = None
-               ) -> tuple[engine.Plan, list[dict]]:
+def build_plan(db: Session, now: datetime, only_host: str | None = None, only_target: str | None = None,
+               respect_window: bool = True) -> tuple[engine.Plan, list[dict]]:
+    """`respect_window`: scheduled scans wait for each target's scan window; "Scan now" and re-tests do not."""
     plan = engine.Plan(cloud_ips=set(cloud_ip_map(db)), max_hosts=config.settings.external_max_hosts_per_scan,
                        only_host=only_host, only_target=only_target)
     skipped: list[dict] = []
@@ -307,7 +324,7 @@ def build_plan(db: Session, now: datetime, only_host: str | None = None, only_ta
             continue  # a single-target scan never plans other IP targets
         if only_target and t.kind == "domain" and t.id != only_target and not _only_is_ip(db, only_target):
             continue  # ... nor other domains (an IP target still needs the domains to prove its addresses)
-        if not in_window(t, now):
+        if respect_window and not in_window(t, now):
             skipped.append({"value": t.value, "reason": "outside the target's scan window"})
             continue
         if t.kind == "domain":
@@ -322,10 +339,10 @@ def build_plan(db: Session, now: datetime, only_host: str | None = None, only_ta
                     skipped.append({"value": t.value, "reason": "the ownership proof is no longer found"})
                     continue
                 t.last_check_error = None
-            plan.domains.append(engine.DomainIn(t.id, t.value, t.default_password_checks))
+            plan.domains.append(engine.DomainIn(t.id, t.value, t.default_password_checks, t.scan_profile))
         else:
             plan.ip_targets.append(engine.IpTargetIn(t.id, t.value, t.approval_status == "approved",
-                                                     t.default_password_checks))
+                                                     t.default_password_checks, t.scan_profile))
     return plan, skipped
 
 
@@ -361,7 +378,7 @@ def create_scan(db: Session, trigger: str, actor: User | None, ip: str | None = 
         raise ExternalError("target not found", 404)
     if scope is not None and not scope.verified_at:
         raise ExternalError("this target is not verified: verify it before scanning", 409)
-    plan, skipped = build_plan(db, now, only_host, only_target)
+    plan, skipped = build_plan(db, now, only_host, only_target, respect_window=trigger == "scheduled")
     if not plan.domains and not plan.ip_targets:
         skipped = [x for x in skipped if not scope or x["value"] == scope.value]
         why = "; ".join(f"{x['value']}: {x['reason']}" for x in skipped[:5]) or "no targets yet"
@@ -412,7 +429,7 @@ def run_scan(org_id: str, scan_id: str, only_host: str | None = None, only_targe
             return
         now = utcnow()
         try:
-            plan, skipped = build_plan(db, now, only_host, only_target)
+            plan, skipped = build_plan(db, now, only_host, only_target, respect_window=scan.trigger == "scheduled")
             db.commit()
             out = asyncio.run(ENGINE_RUN(plan))
             out.skipped = skipped + out.skipped
@@ -533,6 +550,7 @@ def persist(db: Session, scan: ExternalScan, out: engine.ScanOut, *, only_host: 
     asset_by_ip = cloud_ip_map(db)
     existing_hosts = {h.host: h for h in db.scalars(select(ExternalHost))}
     new_hosts = open_ports = 0
+    new_host_names: list[str] = []
     seen_hosts: set[str] = set()
     alive: set[str] = set()
     hits = []
@@ -543,6 +561,7 @@ def persist(db: Session, scan: ExternalScan, out: engine.ScanOut, *, only_host: 
             row = ExternalHost(host=h.host, first_seen=now)
             db.add(row)
             new_hosts += 1
+            new_host_names.append(h.host)
         row.ip, row.target_id, row.dns, row.ports = h.ip, h.target_id, h.dns, h.ports
         row.tls, row.software, row.active = h.tls, h.software, True
         row.last_seen, row.last_scan_id = now, scan.id
@@ -563,6 +582,8 @@ def persist(db: Session, scan: ExternalScan, out: engine.ScanOut, *, only_host: 
         by_key.setdefault(_key(hit), hit)
     existing = {f.key: f for f in db.scalars(select(ExternalFinding))}
     new_findings: list[ExternalFinding] = []
+    events: list[tuple[ExternalFinding, str]] = []  # what this scan did to which finding (kept per scan)
+    overrides = ovr.load_active(db, ovr.EXTERNAL)
     for key, hit in by_key.items():
         fields = _finding_fields(hit)
         f = existing.get(key)
@@ -571,15 +592,20 @@ def persist(db: Session, scan: ExternalScan, out: engine.ScanOut, *, only_host: 
             f = ExternalFinding(seq=_next_seq(db), key=key, check_id=hit.check_id, first_seen=now, status="open")
             db.add(f)
             new_findings.append(f)
+            events.append((f, "new"))
         elif f.status == "resolved":
             f.status, f.resolved_at, reopened = "open", None, True
             new_findings.append(f)
+            events.append((f, "reopened"))
         for k, v in fields.items():
             setattr(f, k, v)
         f.host, f.ip, f.port, f.url, f.evidence = hit.host, hit.ip, hit.port, hit.url, hit.evidence
         f.last_seen, f.last_scan_id = now, scan.id
         if reopened:
             f.status_note = "Re-opened: seen again by the scan."
+        if f.id is None:
+            f.id = new_id()  # an override "this one only" matches on it
+        ovr.refresh_external(f, overrides)  # an accepted finding stays accepted, a changed severity stays changed
     resolved = 0
     if not out.truncated:
         for key, f in existing.items():
@@ -587,9 +613,12 @@ def persist(db: Session, scan: ExternalScan, out: engine.ScanOut, *, only_host: 
                 f.status, f.resolved_at, f.last_scan_id = "resolved", now, scan.id
                 f.status_note = "Resolved: no longer seen by the latest scan."
                 resolved += 1
+                events.append((f, "fixed"))
     db.flush()
+    for f, kind in events:
+        db.add(ExternalFindingEvent(scan_id=scan.id, finding_id=f.id, kind=kind, at=now))
     for f in new_findings:
-        if f.severity in ("critical", "high"):
+        if f.severity in ("critical", "high") and f.status == "open":  # none for an accepted finding
             external_source.finding_created(db, f)
     sync_vulnerabilities(db, out, by_key, now)
     # --- result
@@ -597,6 +626,8 @@ def persist(db: Session, scan: ExternalScan, out: engine.ScanOut, *, only_host: 
     exempt = exempt_ids(db)
     failing = sum(1 for f in open_findings if rules.counts(f, f.id in exempt))
     scan.hosts, scan.open_ports, scan.new_hosts = len(out.hosts), open_ports, new_hosts
+    scan.new_host_names = new_host_names[:200]
+    scan.changes_recorded = True
     scan.findings_open = len(open_findings)
     scan.skipped = out.skipped[:200]
     scan.result = rules.overall(failing)
@@ -623,6 +654,7 @@ def sync_vulnerabilities(db: Session, out: engine.ScanOut, by_key: dict[str, Any
     for v in db.scalars(select(Vulnerability).where(Vulnerability.source == "external")):
         existing[(v.asset_id, v.match_key)] = v
     seen = set()
+    overrides = ovr.load_active(db, ovr.VULNERABILITY)
     for mk, (aid, x, hit) in wanted.items():
         v = existing.get((aid, mk))
         if v is None:
@@ -632,17 +664,21 @@ def sync_vulnerabilities(db: Session, out: engine.ScanOut, by_key: dict[str, Any
         v.package, v.version = cve.LABELS.get(x["product"], x["product"])[:128], x["version"][:64]
         v.fixed_version = (x.get("fixed_version") or None) and x["fixed_version"][:64]
         v.title, v.cvss, v.severity = (x.get("description") or x["cve_id"])[:255], float(x["cvss"]), x["severity"]
-        v.status, v.resolved_at, v.last_seen = "open", None, now
+        v.status = v.status if v.status == "accepted" else "open"  # an accepted one stays accepted
+        v.resolved_at, v.last_seen = None, now
+        v.confidence = "banner"  # the version is what the service announces
         v.internet_exposed, v.in_use = True, True  # reached from the internet by the external scan
         v.exploit_available = bool(v.exploit_available)
         asset = db.get(Asset, (tenancy.require_org(db), aid))
         v.sensitive_data_access = bool(asset.sensitive_data) if asset else False
-        v.risk_score = vuln_risk_score(v.cvss, True, True, v.exploit_available, v.sensitive_data_access)
+        ovr.refresh_vulnerability(v, overrides)
+        v.risk_score = vuln_risk_score(ovr.effective_cvss(v.cvss, v.severity, v.original_severity), True, True,
+                                       v.exploit_available, v.sensitive_data_access)
         v.priority = priority_for(v.risk_score)
         v.evidence = {"external": True, "host": hit.host, "port": hit.port, "url": hit.url}
         seen.add((aid, mk))
     for k, v in existing.items():
-        if k not in seen and v.status == "open" and v.asset_id in linked.values():
+        if k not in seen and v.status in ("open", "accepted") and v.asset_id in linked.values():
             v.status, v.resolved_at = "resolved", now
 
 
@@ -661,15 +697,19 @@ def fix_due(f: ExternalFinding, now: datetime | None = None) -> dict | None:
     return vuln_sla.fix_due(f.first_seen, f.severity, now=now or utcnow())
 
 
-def accept_risk(db: Session, f: ExternalFinding, reason: str, actor: User, ip: str | None) -> None:
-    if not reason.strip():
-        raise ExternalError("a reason is required")
-    f.status, f.status_note, f.status_by = "accepted", reason.strip()[:1000], actor.email
-    audit(db, "external_finding_risk_accepted", actor=actor, target=f"external_finding:{finding_ref(f)}", ip=ip,
-          reason=reason.strip()[:500])
+def accept_risk(db: Session, f: ExternalFinding, body: dict, actor: User, ip: str | None) -> RiskOverride:
+    """Accept the risk of a finding, or change its severity, until a date (app/services/risk_overrides.py)."""
+    try:
+        return risk_overrides.create_external(db, f, actor=actor, ip=ip, **body)
+    except risk_overrides.OverrideError as e:
+        raise ExternalError(str(e), e.status) from None
 
 
 def reopen(db: Session, f: ExternalFinding, actor: User, ip: str | None) -> None:
+    ov = db.get(RiskOverride, f.override_id) if f.override_id else None
+    if ov is not None and ov.ended_at is None and ov.kind == "accept":
+        risk_overrides.end(db, ov, actor, ip)  # reopens every finding the acceptance covered
+        return
     f.status, f.status_note, f.status_by = "open", None, actor.email
     f.resolved_at = None
     audit(db, "external_finding_reopened", actor=actor, target=f"external_finding:{finding_ref(f)}", ip=ip)
@@ -719,6 +759,7 @@ def finding_out(f: ExternalFinding, *, full: bool = False, disputes: list[Extern
            "port": f.port, "url": f.url, "status": f.status, "first_seen": f.first_seen, "last_seen": f.last_seen,
            "resolved_at": f.resolved_at, "auto_fail": f.auto_fail or f.check_id in rules.AUTO_FAIL_CHECKS,
            "dos_only": f.dos_only, "fails": rules.fail_reason(f) is not None, "special_note": f.special_note,
+           "original_severity": f.original_severity, "override_id": f.override_id,
            "fix_due": due["due_at"] if due else None, "overdue_days": due["overdue_days"] if due else None,
            "days_left": due["days_left"] if due else None}
     if full:
@@ -747,7 +788,7 @@ def target_out(t: ExternalTarget) -> dict[str, Any]:
             "approval_status": t.approval_status, "approval_note": t.approval_note, "attested_by": t.attested_by,
             "attestation": t.attestation, "default_password_checks": t.default_password_checks,
             "consent_by": t.consent_by, "consent_at": t.consent_at, "window_start_hour": t.window_start_hour,
-            "window_end_hour": t.window_end_hour, "created_at": t.created_at,
+            "window_end_hour": t.window_end_hour, "scan_profile": t.scan_profile, "created_at": t.created_at,
             "proof": ({"txt_name": f"_sentrigis.{host}", "txt_value": f"sentrigis-verification={t.token}",
                        "txt_name_alt": host, "file_url": f"https://{host}{PROOF_PATH}", "file_content": t.token}
                       if t.kind == "domain" and not t.verified_at else None)}
@@ -833,6 +874,7 @@ def report_data(db: Session, now: datetime | None = None) -> dict[str, Any]:
     disputes = defaultdict(list)
     for d in db.scalars(select(ExternalDispute)):
         disputes[d.finding_id].append(d)
+    held = {o.id: o for o in ovr.load_active(db, ovr.EXTERNAL)}  # accepted risks and severity changes, with end dates
     hosts = list(db.scalars(select(ExternalHost).where(ExternalHost.active.is_(True)).order_by(ExternalHost.host)))
     host_ip = {h.host: h.ip for h in hosts}
     vulns, components, notes = [], {}, defaultdict(list)
@@ -841,6 +883,11 @@ def report_data(db: Session, now: datetime | None = None) -> dict[str, Any]:
                               "failing": 0, "findings": 0}
     for f in findings:
         accepted = next((d for d in disputes[f.id] if d.status == "accepted"), None)
+        o = held.get(f.override_id or "")
+        # An accepted risk is listed as an exception with its reason; it still counts toward the result (a customer
+        # cannot waive an ASV failure by accepting the risk, see rules.py).
+        override = ({"kind": o.kind, "reason": o.reason, "by": o.created_by, "until": o.until.isoformat(),
+                     "new_severity": o.new_severity, "from_severity": o.from_severity} if o else None)
         fails = rules.counts(f, accepted is not None)
         reason = rules.fail_reason(f)
         row = {"ref": finding_ref(f), "title": f.title, "host": f.host, "ip": f.ip or host_ip.get(f.host), "port": f.port,
@@ -849,7 +896,7 @@ def report_data(db: Session, now: datetime | None = None) -> dict[str, Any]:
                "reason": reason if fails else (None if reason is None else "Exempted: accepted dispute"),
                "exception": ({"kind": accepted.kind, "reason": accepted.reason, "reviewed_by": accepted.reviewed_by,
                               "note": accepted.review_note} if accepted else None),
-               "fix": (f.detail or {}).get("fix", {}).get("General", "")}
+               "override": override, "fix": (f.detail or {}).get("fix", {}).get("General", "")}
         vulns.append(row)
         c = components.setdefault(f.host, {"host": f.host, "ip": f.ip, "ports": [], "failing": 0, "findings": 0})
         c["findings"] += 1
@@ -874,7 +921,7 @@ def report_data(db: Session, now: datetime | None = None) -> dict[str, Any]:
         "components": sorted(components.values(), key=lambda c: (c["result"] != "Fail", c["host"])),
         "vulnerabilities": vulns,
         "special_notes": [{"key": k, "label": SPECIAL_NOTES.get(k, k), "items": v} for k, v in notes.items()],
-        "exceptions": [v for v in vulns if v["exception"]],
+        "exceptions": [v for v in vulns if v["exception"] or (v["override"] or {}).get("kind") == "accept"],
         "scope": {"text": st.scope_text, "confirmed_by": st.scope_confirmed_by,
                   "confirmed_at": st.scope_confirmed_at.isoformat() if st.scope_confirmed_at else None},
     }

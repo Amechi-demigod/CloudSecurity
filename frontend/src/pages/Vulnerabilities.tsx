@@ -1,14 +1,25 @@
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { api } from "../api";
+import { api, type Vulnerability, type VulnConfidence } from "../api";
 import { useAuth } from "../auth/context";
 import AssetDrawer from "../components/AssetDrawer";
+import { ConfidenceInfo } from "../components/confidence";
+import { HandleFindingDialog } from "../components/HandleFindingDialog";
 import { Button, Card, Empty, ErrorNote, FilterBar, FilterChips, FilterSearch, FilterSelect, NameCell, NumCell, None, PageHeader, Pill, PillRow, RiskBar, Stat, Table, TextCell, type FilterChip, type PillTone } from "../components/ui";
 import { FeedStatus, VulnTable } from "../components/vulns";
+import { riskOverridesApi } from "../externalApi";
 import { useApi } from "../lib/useApi";
 import { useSort, useSortState } from "../lib/useSort";
 import { useUrlState } from "../lib/useUrlState";
 import { PAGE_INFO } from "../lib/pageInfo";
+import { CONFIDENCE_LABEL } from "../lib/vulns";
+
+const CHANGED_LABEL: Record<string, string> = {
+  new_7: "New in the last 7 days",
+  new_30: "New in the last 30 days",
+  fixed_7: "Fixed in the last 7 days",
+  fixed_30: "Fixed in the last 30 days",
+};
 
 const VIEWS = ["Vulnerabilities", "By CVE", "By software", "Coverage"] as const;
 type View = (typeof VIEWS)[number];
@@ -29,6 +40,9 @@ export default function Vulnerabilities() {
   const setKevOnly = (on: boolean) => setKevParam(on ? "1" : "");
   const [software, setSoftware] = useState("");
   const [status, setStatus] = useState("open");
+  const [confidence, setConfidence] = useUrlState("confidence"); // confirmed | banner | inferred
+  const [changed, setChanged] = useUrlState("changed"); // new_7 | new_30 | fixed_7 | fixed_30
+  const [handling, setHandling] = useState<Vulnerability | null>(null);
   const [cve, setCve] = useState(params.get("cve") ?? "");
   // The API sorts the whole result of each view (the lists are capped), so the sort goes to it.
   const listSort = useSortState(["risk", "cvss", "epss", "recent", "priority", "cve", "software", "affected", "fixed"], { key: "risk", dir: "desc" }, { risk: "desc", cvss: "desc", epss: "desc", recent: "desc", priority: "desc" });
@@ -47,11 +61,14 @@ export default function Vulnerabilities() {
     kev: kevOnly ? true : undefined,
     package: software.trim() || undefined,
     status,
+    confidence: confidence || undefined,
+    changed: changed || undefined,
     cve_id: cve.trim() || undefined,
     device_id: deviceId,
   };
   const key = JSON.stringify(filters);
   const { data: stats } = useApi(api.vulnStats, []);
+  const summary = useApi(() => (view === "Vulnerabilities" ? api.vulnSummary(filters) : Promise.resolve(null)), [key, view]);
   const { data: vstatus, reload: reloadStatus } = useApi(api.vulnStatus, [], 60000);
   const list = useApi(() => (view === "Vulnerabilities" ? api.vulnerabilities({ ...filters, sort: listSort.sort.key, dir: listSort.sort.dir }) : Promise.resolve(null)), [key, listSort.sort.key, listSort.sort.dir, view]);
   const byCve = useApi(() => (view === "By CVE" ? api.vulnByCve({ ...filters, sort: cveSort.sort.key, dir: cveSort.sort.dir }) : Promise.resolve(null)), [key, cveSort.sort.key, cveSort.sort.dir, view]);
@@ -171,7 +188,33 @@ export default function Vulnerabilities() {
             <FilterSearch value={software} onChange={setSoftware} placeholder="Software or package" label="Filter by software" />
             <FilterSelect label="Where" value={target} onChange={setTarget} options={[{ value: "", label: "All" }, { value: "asset", label: "Cloud workloads & servers" }, { value: "device", label: "Computers" }]} />
             <FilterSelect label="Severity" value={severity} onChange={setSeverity} options={["", "critical", "high", "medium", "low"]} />
-            <FilterSelect label="Status" value={status} onChange={setStatus} options={[{ value: "open", label: "Open" }, { value: "resolved", label: "Fixed" }, { value: "all", label: "All" }]} />
+            <FilterSelect label="Status" value={status} onChange={setStatus} options={[{ value: "open", label: "Open" }, { value: "accepted", label: "Accepted" }, { value: "resolved", label: "Fixed" }, { value: "all", label: "All" }]} />
+            <span className="inline-flex items-center">
+              <FilterSelect
+                label="Confidence"
+                value={confidence}
+                onChange={setConfidence}
+                options={[{ value: "", label: "All" }, { value: "confirmed", label: "Confirmed" }, { value: "banner", label: "From banner" }, { value: "inferred", label: "Inferred" }]}
+              />
+              <ConfidenceInfo />
+            </span>
+            <FilterSelect
+              label="Changed"
+              value={changed}
+              onChange={setChanged}
+              options={[
+                { value: "", label: "Any time" },
+                { value: "new_7", label: "New in the last 7 days" },
+                { value: "new_30", label: "New in the last 30 days" },
+                { value: "fixed_7", label: "Fixed in the last 7 days" },
+                { value: "fixed_30", label: "Fixed in the last 30 days" },
+              ]}
+            />
+            {view === "Vulnerabilities" && summary.data && (
+              <span className="text-sm text-ink-3" aria-live="polite">
+                {summary.data.total} {status === "open" ? "open" : "shown"} · {summary.data.by_confidence.confirmed} confirmed · {summary.data.by_confidence.banner} from banner · {summary.data.by_confidence.inferred} inferred
+              </span>
+            )}
             <label className="inline-flex h-8 items-center gap-1.5 text-sm text-ink-2">
               <input type="checkbox" className="accent-accent" checked={kevOnly} onChange={(e) => setKevOnly(e.target.checked)} /> Being exploited
             </label>
@@ -187,7 +230,9 @@ export default function Vulnerabilities() {
                 software.trim() && { label: "Software", value: software, onRemove: () => setSoftware("") },
                 target && { label: "Where", value: target === "device" ? "Computers" : "Cloud workloads & servers", onRemove: () => setTarget("") },
                 severity && { label: "Severity", value: severity, onRemove: () => setSeverity("") },
-                status !== "open" && { label: "Status", value: status === "resolved" ? "Fixed" : "All", onRemove: () => setStatus("open") },
+                status !== "open" && { label: "Status", value: status === "resolved" ? "Fixed" : status === "accepted" ? "Accepted" : "All", onRemove: () => setStatus("open") },
+                confidence && { label: "Confidence", value: CONFIDENCE_LABEL[confidence as VulnConfidence] ?? confidence, onRemove: () => setConfidence("") },
+                changed && { label: "Changed", value: CHANGED_LABEL[changed] ?? changed, onRemove: () => setChanged("") },
                 kevOnly && { label: "Exploited", value: "Being exploited now", onRemove: () => setKevOnly(false) },
                 runtime !== "all" && target !== "device" && { label: "Runtime", value: runtime === "in_use" ? "In use" : "Not in use", onRemove: () => setRuntime("all") },
                 priority && { label: "Priority", value: priority, onRemove: () => setPriority("") },
@@ -199,6 +244,8 @@ export default function Vulnerabilities() {
               setTarget("");
               setSeverity("");
               setStatus("open");
+              setConfidence("");
+              setChanged("");
               setKevOnly(false);
               setRuntime("all");
               setPriority("");
@@ -210,7 +257,7 @@ export default function Vulnerabilities() {
 
       {view === "Vulnerabilities" && (
         <Card>
-          {list.data && list.data.length === 0 ? <Empty>No vulnerabilities match these filters.</Empty> : <VulnTable rows={list.data ?? []} onAsset={setAsset} serverSort={listSort} />}
+          {list.data && list.data.length === 0 ? <Empty>No vulnerabilities match these filters.</Empty> : <VulnTable rows={list.data ?? []} onAsset={setAsset} serverSort={listSort} onHandle={analyst ? setHandling : undefined} />}
         </Card>
       )}
 
@@ -351,6 +398,25 @@ export default function Vulnerabilities() {
             </span>
           ))}
         </p>
+      )}
+      {handling && (
+        <HandleFindingDialog
+          open
+          onClose={() => setHandling(null)}
+          area="vulnerability"
+          severity={handling.severity}
+          summary={
+            <>
+              <span className="block truncate text-sm font-medium text-ink">{handling.cve_id} in {handling.package} {handling.version}</span>
+              <span className="block truncate text-xs text-ink-3">{handling.device_name ?? handling.asset_name ?? ""}</span>
+            </>
+          }
+          onSubmit={async (body) => {
+            await riskOverridesApi.handleVulnerability(handling.id, body);
+            list.reload();
+            summary.reload();
+          }}
+        />
       )}
       <AssetDrawer assetId={asset} onClose={() => setAsset(null)} onNavigate={setAsset} />
     </div>

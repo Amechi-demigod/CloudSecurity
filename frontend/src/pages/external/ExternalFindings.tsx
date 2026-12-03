@@ -14,7 +14,11 @@ import { useUrlState } from "../../lib/useUrlState";
 import { PAGE_INFO } from "../../lib/pageInfo";
 
 const SEV_TONE: Record<string, PillTone> = { critical: "critical", high: "high", medium: "medium", low: "neutral", info: "neutral" };
-const SevPill = ({ severity }: { severity: string }) => <PillRow><Pill tone={SEV_TONE[severity] ?? "neutral"}>{severity[0].toUpperCase() + severity.slice(1)}</Pill></PillRow>;
+const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
+/** The severity, and "High → Low" when the team changed it. */
+const SevPill = ({ severity, original }: { severity: string; original?: string | null }) => (
+  <PillRow><Pill tone={SEV_TONE[severity] ?? "neutral"} title={original ? `Changed from ${cap(original)}` : undefined}>{original ? `${cap(original)} → ${cap(severity)}` : cap(severity)}</Pill></PillRow>
+);
 const PreAsv = ({ label }: { label: string }) =>
   label === "-" ? <None /> : <PillRow><Pill tone={label === "Pass" ? "good" : label === "Exception" ? "neutral" : "critical"}>{label === "Pass" ? "Passes" : label === "Exception" ? "Exception" : "Fails"}</Pill></PillRow>;
 const hostPort = (host: string, port: number | null) => `${host}${port ? `:${port}` : ""}`;
@@ -183,7 +187,7 @@ function AllView({ filter, filtered, setCount, setHost }: ViewProps) {
           {data?.map((f) => (
             <Fragment key={f.id}>
               <tr className="cursor-pointer hover:bg-surface-2" onClick={() => setExpanded(expanded === f.id ? null : f.id)}>
-                <td className="px-3 py-2"><SevPill severity={f.severity} /></td>
+                <td className="px-3 py-2"><SevPill severity={f.severity} original={f.original_severity} /></td>
                 <td className="px-3 py-2">
                   <div className="min-w-0">
                     <Link to={`/attack-surface/findings/${f.id}`} title={f.title} className="block truncate font-semibold text-ink hover:text-accent hover:underline" onClick={(e) => e.stopPropagation()}>
@@ -269,7 +273,7 @@ function ExpandedFinding({ f, canAct, actions }: { f: ExtFinding; canAct: boolea
           <div className="flex flex-wrap gap-2 pt-1">
             <Button disabled={actions.busy} onClick={() => void actions.run(async () => { await externalApi.retest(f.id); }, "Re-test started: this host is being scanned again. Refresh in a minute.")}>Re-test now</Button>
             <Button onClick={() => actions.openFor(f.id, "dispute")}>Dispute</Button>
-            {f.status !== "accepted" && <Button onClick={() => actions.openFor(f.id, "accept")}>Accept risk</Button>}
+            {f.status !== "accepted" && !f.override_id && <Button onClick={() => actions.openFor(f.id, "accept", f)}>Handle this finding</Button>}
             {f.status === "accepted" && <Button onClick={() => void actions.run(() => externalApi.reopen(f.id))}>Re-open</Button>}
           </div>
         )

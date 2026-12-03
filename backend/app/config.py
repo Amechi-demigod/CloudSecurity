@@ -235,6 +235,9 @@ class Settings:
     # Scheduled executive report emails (docs/EXECUTIVE_REPORT.md; leader-elected, tests drive it explicitly).
     executive_report_worker_enabled: bool = field(
         default_factory=lambda: _bool("EXECUTIVE_REPORT_WORKER_ENABLED", True))
+    # Ends accepted risks / severity changes whose date passed and sends the reminders (docs/RISK_OVERRIDES.md;
+    # leader-elected, tests drive it explicitly).
+    risk_override_worker_enabled: bool = field(default_factory=lambda: _bool("RISK_OVERRIDE_WORKER_ENABLED", True))
     # Device tracking (docs/DEVICE_TRACKING.md): city-level location from a device's public internet address.
     device_location_retention_days: int = field(
         default_factory=lambda: max(1, int(os.getenv("DEVICE_LOCATION_RETENTION_DAYS") or 90)))

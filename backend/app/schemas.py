@@ -130,6 +130,9 @@ class VulnerabilityOut(ORM):
     last_seen: UTCDateTime | None = None
     resolved_at: UTCDateTime | None = None
     evidence: dict[str, Any] | None = None
+    confidence: str = "confirmed"  # confirmed | banner | inferred (app/vulnmatch/confidence.py)
+    original_severity: str | None = None  # the scanner's severity, when the team changed it
+    override_id: str | None = None
 
 
 class AlertOut(ORM):

@@ -7,3 +7,6 @@ export const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e
 export function preAsvLabel(f: { status: string; exempt?: boolean; fails: boolean; auto_fail: boolean }): string {
   return f.status === "resolved" ? "-" : f.exempt ? "Exception" : f.fails ? (f.auto_fail ? "Automatic fail" : "Fail") : "Pass";
 }
+
+/** The scan profile of a target, in words (Domains & IPs tab). */
+export const PROFILE_LABEL: Record<string, string> = { quick: "Quick", standard: "Standard", deep: "Deep" };

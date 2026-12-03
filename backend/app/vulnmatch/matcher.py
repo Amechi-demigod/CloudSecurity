@@ -16,9 +16,11 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..engine import overrides as ovr
 from ..engine.risk import cvss_severity, priority_for, vuln_risk_score
 from ..models import Asset, AssetPackage, Device, DeviceSoftware, Vulnerability, new_id, utcnow
 from ..network.normalize import CPE_ALIASES
+from . import confidence as conf
 from . import feeds
 from .cpe import Installed, cve_matches
 from .feeds import FeedError, cpe_key
@@ -45,6 +47,7 @@ class Finding:
     cvss: float
     severity: str
     evidence: dict[str, Any] = field(default_factory=dict)
+    confidence: str = conf.CONFIRMED  # app/vulnmatch/confidence.py
 
 
 @dataclass
@@ -174,7 +177,8 @@ def match_device(db: Session, device: Device, now: datetime | None = None, *, al
                                        version=(raw_version or version)[:64],
                                        fixed_version=(res.fixed_version or None) and res.fixed_version[:64],
                                        title=(c.get("desc") or "")[:255], cvss=cvss if cvss > 0 else DEFAULT_CVSS,
-                                       severity=_severity(c.get("sev") or "", cvss), evidence=evidence)
+                                       severity=_severity(c.get("sev") or "", cvss), evidence=evidence,
+                                       confidence=conf.from_version(raw_version or version))
         entry = {"name": name, "version": raw_version, "product": label, "cpe": ",".join(cpes), "rule": key}
         if ok:
             checked_keys.add(key)
@@ -265,7 +269,8 @@ def match_network_device(db: Session, nd, now: datetime | None = None, *, allow_
                 findings[(key, cve_id)] = Finding(
                     match_key=key, cve_id=cve_id[:32], package=label, version=(nd.firmware or nd.cpe_version)[:64],
                     fixed_version=(res.fixed_version or None) and res.fixed_version[:64], title=(c.get("desc") or "")[:255],
-                    cvss=cvss if cvss > 0 else DEFAULT_CVSS, severity=_severity(c.get("sev") or "", cvss), evidence=evidence)
+                    cvss=cvss if cvss > 0 else DEFAULT_CVSS, severity=_severity(c.get("sev") or "", cvss), evidence=evidence,
+                    confidence=conf.from_version(nd.firmware or nd.cpe_version))
             checked_keys.add(key)
             out.checked.append({"name": label, "version": nd.firmware, "product": label, "cpe": nd.cpe_product, "rule": key})
     _reconcile(db, out, NVD, Vulnerability.network_device_id == nd.id, findings, checked_keys, installed_keys, now,
@@ -413,7 +418,7 @@ def _osv_findings(db: Session, packages: list[AssetPackage], now: datetime, allo
                                        fixed_version=(_fixed(rec, eco, name) or None) and _fixed(rec, eco, name)[:64],
                                        title=(rec.get("summary") or rec.get("details") or "")[:255],
                                        cvss=cvss, severity=cvss_severity(cvss) if cvss > 0 else "medium",
-                                       evidence=evidence)
+                                       evidence=evidence, confidence=conf.from_version(version))
         db.commit()
         if complete:
             checked_keys.add(key)
@@ -482,15 +487,16 @@ def score(v: Vulnerability, context: Asset | None) -> None:
     """Risk score: assets use their runtime context. Endpoint software has no
     runtime evidence of dormancy (users launch desktop apps), so device
     vulnerabilities are scored as in use, without internet exposure."""
+    cvss = ovr.effective_cvss(v.cvss, v.severity, v.original_severity)  # a severity set by the team scores as chosen
     if context is not None:
         v.internet_exposed = bool(context.internet_exposed)
         v.sensitive_data_access = bool(context.sensitive_data)
-        v.risk_score = vuln_risk_score(v.cvss, v.in_use, v.internet_exposed, v.exploit_available,
+        v.risk_score = vuln_risk_score(cvss, v.in_use, v.internet_exposed, v.exploit_available,
                                        v.sensitive_data_access)
     else:
         v.internet_exposed = False
         v.sensitive_data_access = False
-        v.risk_score = vuln_risk_score(v.cvss, True, False, v.exploit_available, False)
+        v.risk_score = vuln_risk_score(cvss, True, False, v.exploit_available, False)
     v.priority = priority_for(v.risk_score)
 
 
@@ -502,6 +508,7 @@ def _reconcile(db: Session, out: MatchOutcome, source: str, owner_clause, findin
     epss = (epss_row.data.get("scores") or {}) if epss_row is not None else {}
     existing = {(v.match_key, v.cve_id): v for v in db.scalars(
         select(Vulnerability).where(owner_clause, Vulnerability.source == source))}
+    overrides = ovr.load_active(db, ovr.VULNERABILITY)
     for fk, f in findings.items():
         v = existing.get(fk)
         is_new = v is None
@@ -509,8 +516,9 @@ def _reconcile(db: Session, out: MatchOutcome, source: str, owner_clause, findin
             v = factory()
             v.match_key = f.match_key
             v.cve_id = f.cve_id
+            v.status = "open"
             db.add(v)
-        elif v.status != "open":
+        elif v.status == "resolved":  # an accepted one stays accepted
             v.status, v.resolved_at = "open", None
             is_new = True  # re-appeared (downgrade / reinstall)
         v.package, v.version, v.fixed_version = f.package, f.version, f.fixed_version
@@ -523,12 +531,14 @@ def _reconcile(db: Session, out: MatchOutcome, source: str, owner_clause, findin
         if k is not None:
             ev["kev"] = k
         v.evidence = ev
+        v.confidence = f.confidence
         v.last_seen = now
+        ovr.refresh_vulnerability(v, overrides)
         score(v, context)
-        if is_new:
+        if is_new and v.status == "open":  # no alerts for an accepted one
             out.new.append(v)
     for fk, v in existing.items():
-        if fk in findings or v.status != "open":
+        if fk in findings or v.status not in ("open", "accepted"):
             continue
         # Resolve only when the product is gone, or was checked successfully now.
         if v.match_key in checked_keys or v.match_key not in installed_keys:
@@ -540,7 +550,7 @@ def _reconcile(db: Session, out: MatchOutcome, source: str, owner_clause, findin
 
 def resolve_all(db: Session, owner_clause, now: datetime, reason: str) -> int:
     n = 0
-    for v in db.scalars(select(Vulnerability).where(owner_clause, Vulnerability.status == "open",
+    for v in db.scalars(select(Vulnerability).where(owner_clause, Vulnerability.status.in_(("open", "accepted")),
                                                     Vulnerability.source.in_((NVD, OSV)))):
         v.status, v.resolved_at = "resolved", now
         v.evidence = {**(v.evidence or {}), "resolved_reason": reason}

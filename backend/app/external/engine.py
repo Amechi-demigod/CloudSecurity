@@ -6,7 +6,8 @@ Flow
      every name resolved and checked against the guard;
   2. IP targets: each address is scanned only if it is approved by a platform owner, a public IP of the
      organisation's cloud inventory, or resolved by a verified domain; everything else is skipped (never scanned);
-  3. TCP connect scan of ports.TOP_PORTS per unique IP, banners of server-first services;
+  3. TCP connect scan of ports.TOP_PORTS per unique IP (the 20 ports.QUICK_PORTS when every target of the IP has
+     the "quick" scan profile), banners of server-first services;
   4. per open port: TLS profile, web checks, risky-service hits, optional default-credential check.
 """
 from __future__ import annotations
@@ -22,7 +23,7 @@ from dataclasses import dataclass, field
 from .. import config
 from . import checks, dnsclient, guard, tlsprobe
 from .net import Net, ScanDeadline
-from .ports import BANNER_PORTS, HTTP_PORTS, HTTPS_PORTS, SERVICE_NAMES, TLS_ONLY_PORTS, TOP_PORTS
+from .ports import BANNER_PORTS, HTTP_PORTS, HTTPS_PORTS, QUICK_PORTS, SERVICE_NAMES, TLS_ONLY_PORTS, TOP_PORTS
 
 log = logging.getLogger(__name__)
 NAME_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
@@ -33,6 +34,7 @@ class DomainIn:
     target_id: str
     domain: str
     default_passwords: bool = False
+    profile: str = "standard"  # quick | standard (ExternalTarget.scan_profile)
 
 
 @dataclass
@@ -41,6 +43,7 @@ class IpTargetIn:
     value: str  # IPv4 or CIDR (at most /24)
     approved: bool = False  # platform-owner approval
     default_passwords: bool = False
+    profile: str = "standard"
 
 
 @dataclass
@@ -69,6 +72,7 @@ class HostOut:
     software: list[dict] = field(default_factory=list)
     hits: list[checks.Hit] = field(default_factory=list)
     web: dict = field(default_factory=dict)  # port -> {status, server, title}
+    profile: str = "standard"
 
 
 @dataclass
@@ -214,6 +218,8 @@ async def _scan_host(net: Net, plan: Plan, h: HostOut, open_ports: list[dict], c
     for t in plan.ip_targets:
         if h.target_id == t.target_id:
             default_pw = t.default_passwords
+    if h.profile == "quick":
+        default_pw = False  # quick: ports, TLS and web checks only
     h.ports = []
     for p in open_ports:
         port, banner = p["port"], p["banner"]
@@ -293,7 +299,7 @@ async def run(plan: Plan, *, net: Net | None = None) -> ScanOut:
                     out.skipped.append({"value": name, "reason": f"refused: {e}"})
                     continue
                 domain_ips.update(ips)
-                ho = HostOut(host=name, ip=ips[0], target_id=d.target_id, method="domain",
+                ho = HostOut(host=name, ip=ips[0], target_id=d.target_id, method="domain", profile=d.profile,
                              dns={**(dns if name == d.domain else {}), "A": ips})
                 entries.append(ho)
         # 2. IP targets (each address needs its own proof)
@@ -316,7 +322,8 @@ async def run(plan: Plan, *, net: Net | None = None) -> ScanOut:
                     out.skipped.append({"value": a, "reason": f"refused: {e}"})
                     continue
                 if not any(e.host == a for e in entries):
-                    entries.append(HostOut(host=a, ip=a, target_id=t.target_id, method=method, dns={"A": [a]}))
+                    entries.append(HostOut(host=a, ip=a, target_id=t.target_id, method=method, dns={"A": [a]},
+                                           profile=t.profile))
         if plan.only_host:
             entries = [e for e in entries if e.host == plan.only_host]
         if plan.only_target:
@@ -330,9 +337,12 @@ async def run(plan: Plan, *, net: Net | None = None) -> ScanOut:
         sem = asyncio.Semaphore(8)
         open_by_ip: dict[str, list[dict]] = {}
 
+        quick_ips = {i for i in ips if all(e.profile == "quick" for e in entries if e.ip == i)}
+
         async def scan_ip(ip: str) -> None:
             async with sem:
-                open_by_ip[ip] = await _scan_ports(net, ip, plan.ports)
+                ports = tuple(p for p in plan.ports if p in QUICK_PORTS) if ip in quick_ips else plan.ports
+                open_by_ip[ip] = await _scan_ports(net, ip, ports)
 
         await _gather(*(scan_ip(i) for i in ips))
 

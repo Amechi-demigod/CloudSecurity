@@ -144,6 +144,9 @@ export interface CveDetail {
   affected: { open_devices: number; fleet_devices: number; fleet_label: string; assets: number; asset_names: string[]; network_devices: number; open_findings: number };
   first_seen: string | null;
   days_open: number | null;
+  /** Open matches by how sure they are, and one open row for "Handle this finding" (the CVE everywhere). */
+  confidence: { confirmed: number; banner: number; inferred: number };
+  handle_vulnerability_id: string | null;
   fix_due: { due_at: string; basis: string; overdue_days: number | null; days_left: number | null } | null;
   guidance: {
     windows: { table: WindowsFixRow[]; methods: FixMethod[]; msrc: boolean; degraded: boolean } | null;

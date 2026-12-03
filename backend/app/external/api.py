@@ -3,6 +3,7 @@ admins manage targets, consent, scope and schedule) and /api/platform/external/*
 dispute reviews). Everything under /api/external requires the `external` product module."""
 from __future__ import annotations
 
+from datetime import date
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
@@ -25,8 +26,9 @@ from ..models import (
     User,
     utcnow,
 )
+from ..services import risk_overrides
 from ..sorting import sort_rows
-from . import report, rules, service
+from . import changes, report, rules, service
 from .service import ExternalError
 
 Id = Annotated[str, Path(pattern=r"^[A-Za-z0-9_-]{1,32}$")]
@@ -77,6 +79,11 @@ class WindowIn(BaseModel):
     end_hour: int | None = None
 
 
+class ScanProfileIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    scan_profile: Literal["quick", "standard", "deep"]
+
+
 class AttestIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     attestation: Text
@@ -94,9 +101,14 @@ class ScheduleIn(BaseModel):
     interval_hours: float | None = None
 
 
-class ReasonIn(BaseModel):
+class OverrideIn(BaseModel):
+    """Accept the risk, or change the severity, until a date (docs/RISK_OVERRIDES.md)."""
     model_config = ConfigDict(extra="forbid")
+    kind: Literal["accept", "severity"]
+    new_severity: Literal["critical", "high", "medium", "low", "info"] | None = None
+    scope: Literal["this", "all"] = "this"
     reason: Text
+    until: date
 
 
 class DisputeIn(BaseModel):
@@ -186,11 +198,43 @@ def put_window(tid: Id, body: WindowIn, request: Request, admin: User = Depends(
     return service.target_out(t)
 
 
+@router.put("/targets/{tid}/scan-profile")
+def put_scan_profile(tid: Id, body: ScanProfileIn, request: Request, admin: User = Depends(require_admin),
+                     db: Session = Depends(get_db)):
+    t = _target(db, tid)
+    _guard(lambda: service.set_scan_profile(db, t, body.scan_profile, admin, client_ip(request)))
+    db.commit()
+    return service.target_out(t)
+
+
 # ----------------------------------------------------------------------------- scans and hosts
 @router.get("/scans")
 def get_scans(db: Session = Depends(get_db)):
-    rows = db.scalars(select(ExternalScan).order_by(ExternalScan.started_at.desc()).limit(50))
-    return [service.scan_out(s) for s in rows]
+    rows = list(db.scalars(select(ExternalScan).order_by(ExternalScan.started_at.desc()).limit(50)))
+    summary = changes.scan_summaries(db, rows)
+    return [{**service.scan_out(s), **summary[s.id]} for s in rows]
+
+
+def _scan(db: Session, sid: str) -> ExternalScan:
+    s = db.get(ExternalScan, sid)
+    if s is None:
+        raise HTTPException(404, "scan not found")
+    return s
+
+
+@router.get("/scans/{sid}/changes")
+def get_scan_changes(sid: Id, db: Session = Depends(get_db)):
+    """What changed in this scan compared with the one before it."""
+    return changes.scan_changes(db, _scan(db, sid))
+
+
+@router.get("/scans/{sid}/changes.pdf")
+def get_scan_changes_pdf(sid: Id, db: Session = Depends(get_db)):
+    s = _scan(db, sid)
+    org = db.get(Organization, tenancy.require_org(db))
+    pdf = report.render_changes(changes.scan_changes(db, s), org_name=org.name if org else "", generated_at=utcnow())
+    return Response(pdf, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="scan-changes-{s.started_at:%Y%m%d}.pdf"'})
 
 
 @router.post("/scans", status_code=202)
@@ -350,7 +394,8 @@ def get_findings_grouped(status: str | None = None, severity: str | None = None,
 def _detail(db: Session, f: ExternalFinding) -> dict:
     disputes = list(db.scalars(select(ExternalDispute).where(ExternalDispute.finding_id == f.id)
                                .order_by(ExternalDispute.submitted_at.desc())))
-    return service.finding_out(f, full=True, disputes=disputes)
+    return {**service.finding_out(f, full=True, disputes=disputes),
+            "override": risk_overrides.for_row(db, f.override_id)}
 
 
 @router.get("/findings/{fid}")
@@ -359,10 +404,11 @@ def get_finding(fid: Id, db: Session = Depends(get_db)):
 
 
 @router.post("/findings/{fid}/accept-risk")
-def post_accept_risk(fid: Id, body: ReasonIn, request: Request, analyst: User = Depends(require_analyst),
+def post_accept_risk(fid: Id, body: OverrideIn, request: Request, analyst: User = Depends(require_analyst),
                      db: Session = Depends(get_db)):
+    """Accept the risk or change the severity, until a date ("Handle this finding")."""
     f = _finding(db, fid)
-    _guard(lambda: service.accept_risk(db, f, body.reason, analyst, client_ip(request)))
+    _guard(lambda: service.accept_risk(db, f, body.model_dump(), analyst, client_ip(request)))
     db.commit()
     return _detail(db, f)
 

@@ -7,7 +7,9 @@ import { NotAsvBanner, ResultBadge, ScopeModal } from "../../components/external
 import { OverflowMenu } from "../../components/OverflowMenu";
 import ReputationPanel from "./Reputation";
 import { FindingsPanel } from "./ExternalFindings";
-import { errMsg, inputCls } from "../../lib/externalUi";
+import { errMsg, inputCls, PROFILE_LABEL } from "../../lib/externalUi";
+import { ScanHistory, ScanSettingsDialog } from "../../components/externalScan";
+import { fmtWindow, SCAN_ZONE } from "../../lib/scanWindow";
 import { Button, Card, Empty, ErrorNote, Modal, NameCell, None, NumCell, PageHeader, Pill, PillRow, Table, TextCell, type PillTone } from "../../components/ui";
 import { externalApi, type ExtFindingGroup, type ExtOverview, type ExtTarget } from "../../externalApi";
 import { fmtAgo, fmtTime } from "../../lib/format";
@@ -42,6 +44,7 @@ function TargetRow({ t, systems, issues, admin, analyst, anyRunning, scanning, o
   const [consentOpen, setConsentOpen] = useState(false);
   const [consent, setConsent] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   async function run(fn: () => Promise<unknown>, done?: string) {
     setBusy(true);
@@ -72,7 +75,12 @@ function TargetRow({ t, systems, issues, admin, analyst, anyRunning, scanning, o
         <div className="w-[90px] shrink-0">
           <NumCell value={issues} />
         </div>
+        <div className="w-[100px] shrink-0">
+          <PillRow><Pill tone={t.scan_profile === "standard" ? "neutral" : "info"}>{PROFILE_LABEL[t.scan_profile] ?? t.scan_profile}</Pill></PillRow>
+        </div>
+        <div className="w-[130px] shrink-0 text-sm text-ink-2" title={t.window_start_hour == null ? undefined : `${SCAN_ZONE.label} time`}>{fmtWindow(t.window_start_hour, t.window_end_hour)}</div>
         <span className="flex-1" />
+        {admin && <Button onClick={() => setSettingsOpen(true)}>Edit</Button>}
         {admin && t.kind === "domain" && !t.verified && (
           <Button variant="primary" disabled={busy} onClick={() => void run(async () => {
             const r = await externalApi.verify(t.id);
@@ -145,6 +153,7 @@ function TargetRow({ t, systems, issues, admin, analyst, anyRunning, scanning, o
           )}
         </div>
       )}
+      {settingsOpen && <ScanSettingsDialog t={t} onClose={() => setSettingsOpen(false)} onSaved={onChange} />}
       <Modal open={removing} onClose={() => setRemoving(false)} title={`Remove ${t.value}?`}>
         <p className="text-sm text-ink-2">It will no longer be scanned. Issues already found for it stay in your history.</p>
         <div className="mt-4 flex justify-end gap-2">
@@ -175,6 +184,7 @@ function TargetRow({ t, systems, issues, admin, analyst, anyRunning, scanning, o
 const TABS = [
   { key: "overview", label: "Overview" },
   { key: "results", label: "Scan results" },
+  { key: "history", label: "Scan history" },
   { key: "systems", label: "Systems found" },
   { key: "targets", label: "Domains & IPs" },
   { key: "reputation", label: "Reputation" },
@@ -438,6 +448,8 @@ export default function AttackSurface() {
 
       {tab === "results" && <FindingsPanel />}
 
+      {tab === "history" && <ScanHistory scans={scans.data ?? []} />}
+
       {tab === "systems" && (
         <Card title={plural(hosts.data?.length ?? 0, "system") + " found on the internet"} actions={<span className="text-xs text-ink-3">From the last scan</span>}>
           <Table
@@ -491,10 +503,13 @@ export default function AttackSurface() {
               <span className="w-[170px] shrink-0">Ownership</span>
               <span className="w-[80px] shrink-0 text-right">Systems</span>
               <span className="w-[90px] shrink-0 text-right">Open issues</span>
+              <span className="w-[100px] shrink-0">Scan profile</span>
+              <span className="w-[130px] shrink-0">Scan window</span>
             </div>
             <ul className="-mx-4 -mb-4">{list.map((t) => <TargetRow key={t.id} t={t} systems={countFor(t).systems} issues={countFor(t).issues} admin={admin} analyst={can("analyst")} anyRunning={!!o?.running} scanning={runningTarget === t.value} onChange={() => { targets.reload(); ov.reload(); }} />)}</ul>
             </>
           )}
+          <p className="mt-3 text-xs text-ink-3">{list.length} of {o?.limits.max_targets ?? 25} domains and IPs used. Ranges can be up to /24.</p>
           {domains.length === 0 && list.length > 0 && <p className="mt-3 text-xs text-ink-3">Tip: adding the domains your IP addresses serve lets them be verified automatically.</p>}
         </Card>
       )}

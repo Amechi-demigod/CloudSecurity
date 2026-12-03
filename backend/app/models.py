@@ -302,7 +302,7 @@ class Vulnerability(TenantMixin, Base):
     sensitive_data_access: Mapped[bool] = mapped_column(Boolean, default=False)
     risk_score: Mapped[float] = mapped_column(Float, default=0.0, index=True)
     priority: Mapped[str] = mapped_column(String(16), default="low")
-    status: Mapped[str] = mapped_column(String(16), default="open")  # open | resolved
+    status: Mapped[str] = mapped_column(String(16), default="open")  # open | resolved | accepted
     # simulated | nvd (endpoint software matched by CPE) | osv (Linux packages)
     source: Mapped[str] = mapped_column(String(32), default="simulated")
     first_seen: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
@@ -315,6 +315,11 @@ class Vulnerability(TenantMixin, Base):
     last_seen: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     evidence: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # How sure the match is (app/vulnmatch/confidence.py): confirmed | banner | inferred. Not part of the risk score.
+    confidence: Mapped[str] = mapped_column(String(12), default="confirmed", server_default="confirmed", index=True)
+    # An active override (app/services/risk_overrides.py): the severity the scanner reported, when it was changed.
+    original_severity: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    override_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
     # Devices carry large inventory JSON, so there is no eager relationship to
     # them; readers look device names up in one query (api/vulns.py).
@@ -1298,6 +1303,8 @@ class ExternalTarget(TenantMixin, Base):
     # Optional scan window (UTC hours 0-23; start == end or None = any time).
     window_start_hour: Mapped[int | None] = mapped_column(Integer, nullable=True)
     window_end_hour: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # quick | standard | deep (deep is not available yet): which ports and checks a scan of this target runs.
+    scan_profile: Mapped[str] = mapped_column(String(12), default="standard", server_default="standard")
     created_by: Mapped[str | None] = mapped_column(String(320), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
@@ -1357,6 +1364,9 @@ class ExternalScan(TenantMixin, Base):
     hosts: Mapped[int] = mapped_column(Integer, default=0)
     open_ports: Mapped[int] = mapped_column(Integer, default=0)
     new_hosts: Mapped[int] = mapped_column(Integer, default=0)
+    new_host_names: Mapped[list] = mapped_column(JSON, default=list)  # which hosts were new in this scan
+    # True for scans that recorded their finding events (ExternalFindingEvent); older scans have none.
+    changes_recorded: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     findings_open: Mapped[int] = mapped_column(Integer, default=0)
     result: Mapped[str | None] = mapped_column(String(8), nullable=True)  # pass | fail
     targets: Mapped[list] = mapped_column(JSON, default=list)  # values scanned
@@ -1414,6 +1424,51 @@ class ExternalFinding(TenantMixin, Base):
     last_seen: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     last_scan_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # An active override (app/services/risk_overrides.py): the severity the scanner reported, when it was changed.
+    original_severity: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    override_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+
+
+class ExternalFindingEvent(TenantMixin, Base):
+    """What one scan did to a finding: found it (new), saw it gone (fixed) or saw it again (reopened). Kept for
+    "what changed since the last scan" (GET /api/external/scans/{id}/changes)."""
+
+    __tablename__ = "external_finding_events"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    scan_id: Mapped[str] = mapped_column(String(32), index=True)
+    finding_id: Mapped[str] = mapped_column(String(32), ForeignKey("external_findings.id", ondelete="CASCADE"),
+                                            index=True)
+    kind: Mapped[str] = mapped_column(String(12))  # new | fixed | reopened
+    at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class RiskOverride(TenantMixin, Base):
+    """A finding the team accepted, or rated differently, until a date (docs/RISK_OVERRIDES.md). Never open-ended:
+    `until` is required. The affected rows carry `override_id`; a periodic job ends it when `until` passes."""
+
+    __tablename__ = "risk_overrides"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    area: Mapped[str] = mapped_column(String(16), index=True)  # external | vulnerability
+    kind: Mapped[str] = mapped_column(String(12))  # accept | severity
+    new_severity: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    from_severity: Mapped[str | None] = mapped_column(String(16), nullable=True)  # what it was when this was set
+    scope: Mapped[str] = mapped_column(String(8))  # this | all
+    external_finding_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    check_key: Mapped[str | None] = mapped_column(String(400), nullable=True)  # external, scope all: check | detail
+    vulnerability_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    cve_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)  # vulnerability, scope all
+    title: Mapped[str] = mapped_column(String(255), default="")  # what it covers, for the list
+    scope_label: Mapped[str] = mapped_column(String(255), default="")  # where: "host:port", a device, "All hosts" ...
+    reason: Mapped[str] = mapped_column(String(1000))
+    created_by: Mapped[str] = mapped_column(String(320))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    until: Mapped[date] = mapped_column(Date, index=True)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
+    ended_by: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    end_reason: Mapped[str | None] = mapped_column(String(12), nullable=True)  # expired | ended
+    reminder_sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class ExternalDispute(TenantMixin, Base):

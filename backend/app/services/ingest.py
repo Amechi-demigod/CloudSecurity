@@ -7,10 +7,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..connectors.base import CollectionResult
+from ..engine import overrides as overrides_
 from ..engine import posture
 from ..engine.risk import cvss_severity, priority_for, vuln_risk_score
 from ..models import Asset, Finding, Relationship, Vulnerability, get_asset, new_id, utcnow
 from ..notifications import builtin as notify
+from ..vulnmatch import confidence
 from . import cloud_lifecycle
 from .eol_vulns import sync_eol_vulnerabilities
 
@@ -134,6 +136,7 @@ def _upsert_vulnerabilities(db: Session, result: CollectionResult, source: str, 
         log.info("removed %d duplicate %s vulnerabilities left by earlier scans", len(duplicates), source)
 
     reported: set[tuple] = set()
+    active_overrides = overrides_.load_active(db, overrides_.VULNERABILITY)
     for v in result.vulnerabilities:
         key = _vuln_key(v.asset_id, v.cve_id, v.package)
         if key in reported:
@@ -144,9 +147,13 @@ def _upsert_vulnerabilities(db: Session, result: CollectionResult, source: str, 
             vuln = Vulnerability(id=new_id(), asset_id=v.asset_id, cve_id=v.cve_id, package=v.package,
                                  version=v.version, fixed_version=v.fixed_version, title=v.title, cvss=v.cvss,
                                  severity=cvss_severity(v.cvss), exploit_available=v.exploit_available,
-                                 in_use=v.in_use, source=source, first_seen=now, last_seen=now)
+                                 in_use=v.in_use, source=source, first_seen=now, last_seen=now, status="open",
+                                 confidence=(confidence.demo_mix(f"{v.asset_id}|{v.cve_id}") if source == "simulated"
+                                             else confidence.CONFIRMED))  # the cloud account says what runs there
             db.add(vuln)
-            notify.vulnerability_found(db, vuln)
+            overrides_.refresh_vulnerability(vuln, active_overrides)
+            if vuln.status == "open":  # no alerts for an accepted one
+                notify.vulnerability_found(db, vuln)
             continue
         vuln.version = v.version
         vuln.fixed_version = v.fixed_version
@@ -157,10 +164,11 @@ def _upsert_vulnerabilities(db: Session, result: CollectionResult, source: str, 
         if vuln.in_use_source is None:  # runtime evidence from a sensor wins over the connector's flag
             vuln.in_use = v.in_use
         vuln.last_seen = now
-        if vuln.status != "open":
+        if vuln.status == "resolved":  # an accepted one stays accepted
             vuln.status, vuln.resolved_at = "open", None
+        overrides_.refresh_vulnerability(vuln, active_overrides)
     for key, vuln in existing.items():
-        if key not in reported and vuln.status == "open":
+        if key not in reported and vuln.status in ("open", "accepted"):
             vuln.status, vuln.resolved_at = "resolved", now
     db.flush()
     if result.vulnerabilities or existing:
@@ -250,8 +258,8 @@ def rescore_vulnerabilities(db: Session) -> None:
             continue
         v.internet_exposed = bool(a.internet_exposed)
         v.sensitive_data_access = bool(a.sensitive_data) or reaches_sensitive(a.id)
-        v.risk_score = vuln_risk_score(v.cvss, v.in_use, v.internet_exposed, v.exploit_available,
-                                       v.sensitive_data_access)
+        v.risk_score = vuln_risk_score(overrides_.effective_cvss(v.cvss, v.severity, v.original_severity), v.in_use,
+                                       v.internet_exposed, v.exploit_available, v.sensitive_data_access)
         v.priority = priority_for(v.risk_score)
     db.flush()
 
