@@ -5,7 +5,7 @@ import { fmtAgo, fmtTime, TYPE_LABEL } from "../lib/format";
 import { SEV_RANK, useSort, type SortState } from "../lib/useSort";
 import { SOURCE_LABEL } from "../lib/vulns";
 import { ConfidenceCell } from "./confidence";
-import { Button, Card, NameCell, NumCell, None, Pill, PillRow, RiskBar, Table, TextCell, type PillTone } from "./ui";
+import { Card, NameCell, NumCell, None, Pill, PillRow, RiskBar, Table, TextCell, type PillTone } from "./ui";
 
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 const SEV_TONE: Record<string, PillTone> = { critical: "critical", high: "high", medium: "medium", low: "neutral" };
@@ -67,19 +67,18 @@ export function VulnTable({
   );
   const sorted = serverSort ? { ...serverSort, rows } : local;
   const head = [
-    { label: "CVE", sort: "cve", w: 300 },
-    { label: "Priority", sort: "priority", w: 110 },
-    { label: "Software", sort: "software", w: 220 },
-    ...(showTarget ? [{ label: "Affected", sort: "affected", w: 220 }] : []),
-    { label: "Score", sort: "cvss", w: 80, align: "right" as const },
-    { label: "Flags", w: 190 },
-    { label: "Confidence", w: 210 },
-    { label: "Risk", sort: "risk", w: 130 },
-    { label: "Fix", sort: "fixed", w: 120 },
-    ...(onHandle ? [{ label: "", w: 90 }] : []),
+    { label: "CVE", sort: "cve", w: 190 },
+    { label: "Priority", sort: "priority", w: 100 },
+    { label: "Software", sort: "software", w: 160 },
+    { label: "Confidence", key: "confidence", w: 165 },
+    ...(showTarget ? [{ label: "Affected", sort: "affected", w: 140 }] : []),
+    { label: "Score", sort: "cvss", w: 60, align: "right" as const },
+    { label: "Flags", key: "flags", w: 150 },
+    { label: "Risk", sort: "risk", w: 100 },
+    { label: "Fix", sort: "fixed", w: 100 },
   ];
   return (
-    <Table tableId="vulns" head={head} sort={sorted.sort} onSort={sorted.onSort} noun="vulnerabilities" pageSize={50} rowCount={rows.length}>
+    <Table tableId="vulns-2" head={head} sort={sorted.sort} onSort={sorted.onSort} noun="vulnerabilities" pageSize={50} rowCount={rows.length}>
       {sorted.rows.map((v) => (
         <tr key={v.id} className={`hover:bg-surface-2 ${v.status === "resolved" ? "opacity-60" : ""}`}>
           <td className="px-3 py-2">
@@ -105,6 +104,9 @@ export function VulnTable({
           <td className="px-3 py-2">
             <NameCell name={v.package} sub={[v.version, v.source ? SOURCE_LABEL[v.source] ?? v.source : ""].filter(Boolean).join(" · ")} />
           </td>
+          <td className="px-3 py-2">
+            <ConfidenceCell v={v} />
+          </td>
           {showTarget && (
             <td className="px-3 py-2">
               {v.device_id ? (
@@ -126,17 +128,16 @@ export function VulnTable({
             <RuntimeContext v={v} />
           </td>
           <td className="px-3 py-2">
-            <ConfidenceCell v={v} />
-          </td>
-          <td className="px-3 py-2">
             <RiskBar value={v.risk_score} />
           </td>
-          <td className="px-3 py-2">{v.fixed_version ? <TextCell mono>{v.fixed_version}</TextCell> : <None />}</td>
-          {onHandle && (
-            <td className="px-3 py-2 text-right">
-              {v.status === "open" && !v.override_id && <Button onClick={() => onHandle(v)}>Handle</Button>}
-            </td>
-          )}
+          <td className="px-3 py-2">
+            {v.fixed_version ? <TextCell mono>{v.fixed_version}</TextCell> : <None />}
+            {onHandle && v.status === "open" && !v.override_id && (
+              <button type="button" className="mt-0.5 text-xs font-medium text-accent hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-accent" onClick={() => onHandle(v)} aria-label={`Handle ${v.cve_id}`}>
+                Handle
+              </button>
+            )}
+          </td>
         </tr>
       ))}
     </Table>

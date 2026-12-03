@@ -1,5 +1,5 @@
 import { Info } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import type { Vulnerability, VulnConfidence } from "../api";
 import { CONFIDENCE_LABEL, CONFIDENCE_TONE, confidenceNote } from "../lib/vulns";
@@ -28,6 +28,15 @@ export function ConfidenceInfo() {
   const id = useId();
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLSpanElement>(null);
+  const card = useRef<HTMLDivElement>(null);
+  const [flip, setFlip] = useState(false); // false: the card's right edge is the button's (opens leftwards)
+  // Keep the card inside the window: open leftwards from the button, or rightwards when there is no room on the left.
+  useLayoutEffect(() => {
+    if (!open || !box.current || !card.current) return;
+    const b = box.current.getBoundingClientRect();
+    const w = card.current.offsetWidth;
+    setFlip(b.right - w < 8 && b.left + w <= window.innerWidth - 8);
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
@@ -52,7 +61,7 @@ export function ConfidenceInfo() {
         <Info aria-hidden className="h-4 w-4" />
       </button>
       {open && (
-        <div id={id} role="dialog" aria-label="How sure are we?" className="absolute left-0 top-full z-30 mt-1.5 w-[320px] rounded-lg border border-line bg-surface-1 p-3 text-left text-sm shadow-xl">
+        <div id={id} role="dialog" aria-label="How sure are we?" ref={card} className={`absolute ${flip ? "left-0" : "right-0"} top-full z-30 mt-1.5 w-[320px] max-w-[calc(100vw-1rem)] rounded-lg border border-line bg-surface-1 p-3 text-left text-sm shadow-xl`}>
           <h3 className="mb-2 text-sm font-semibold text-ink">How sure are we?</h3>
           <dl className="space-y-2">
             <div>

@@ -235,6 +235,11 @@ class Settings:
     # Scheduled executive report emails (docs/EXECUTIVE_REPORT.md; leader-elected, tests drive it explicitly).
     executive_report_worker_enabled: bool = field(
         default_factory=lambda: _bool("EXECUTIVE_REPORT_WORKER_ENABLED", True))
+    # Simulated attack-surface scan history for demos (app/external/demo.py): for the default organisation in
+    # SIMULATION_MODE, and for the organisations named in EXTERNAL_DEMO_ORGS (comma-separated slugs, ids or names).
+    external_demo_data: bool = field(default_factory=lambda: _bool("EXTERNAL_DEMO_DATA", True))
+    external_demo_orgs: tuple[str, ...] = field(default_factory=lambda: tuple(
+        x.strip() for x in (os.getenv("EXTERNAL_DEMO_ORGS") or "").split(",") if x.strip()))
     # Ends accepted risks / severity changes whose date passed and sends the reminders (docs/RISK_OVERRIDES.md;
     # leader-elected, tests drive it explicitly).
     risk_override_worker_enabled: bool = field(default_factory=lambda: _bool("RISK_OVERRIDE_WORKER_ENABLED", True))

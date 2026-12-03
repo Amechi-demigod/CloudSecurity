@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../../auth/context";
-import { Button, Card, Empty, ErrorNote, FilterSelect, Modal, NameCell, PageHeader, Pill, PillRow, Segments, Table, TextCell } from "../../components/ui";
+import { Button, Card, Empty, ErrorNote, FilterSelect, Modal, NameCell, PageHeader, Pill, PillRow, Segments, Table } from "../../components/ui";
 import { riskOverridesApi, type OverrideView, type RiskOverride } from "../../externalApi";
 import { addDays, fmtDay } from "../../lib/dates";
 import { errMsg, inputCls } from "../../lib/externalUi";
@@ -73,13 +73,13 @@ export default function RiskOverrides() {
   }
 
   const head = [
-    { label: "Finding", w: 280 },
-    { label: "Where", w: 170 },
-    { label: "Change", w: 140 },
-    { label: "Reason", w: 240 },
-    { label: "By", w: 190 },
-    { label: current === "ended" ? "Ended" : "Until", w: 150 },
-    ...(analyst && current !== "ended" ? [{ label: "", w: 130, srOnly: true }] : []),
+    { label: "Finding", w: 220 },
+    { label: "Where", w: 120 },
+    { label: "Change", w: 110 },
+    { label: "Reason", w: 190 },
+    { label: "By", w: 140 },
+    { label: current === "ended" ? "Ended" : "Until", w: 120 },
+    ...(analyst && current !== "ended" ? [{ label: "Actions", w: 130, srOnly: true }] : []),
   ];
 
   return (
@@ -113,13 +113,13 @@ export default function RiskOverrides() {
                   <NameCell name={o.title} sub={AREA_LABEL[o.area]} />
                 )}
               </td>
-              <td className="px-3 py-2"><TextCell>{o.where}</TextCell></td>
+              <td className="px-3 py-2"><span className="line-clamp-2 text-sm" title={o.where}>{o.where}</span></td>
               <td className="px-3 py-2">
                 <PillRow>
                   {o.kind === "accept" ? <Pill tone="info">Accepted</Pill> : <Pill>{`${cap(o.from_severity ?? "")} → ${cap(o.new_severity ?? "")}`}</Pill>}
                 </PillRow>
               </td>
-              <td className="px-3 py-2"><TextCell title={o.reason}>{o.reason}</TextCell></td>
+              <td className="px-3 py-2"><span className="line-clamp-2 text-sm" title={o.reason}>{o.reason}</span></td>
               <td className="px-3 py-2"><NameCell name={o.created_by} sub={fmtDay(o.created_at)} /></td>
               <td className="px-3 py-2">
                 {current === "ended" ? (
@@ -132,8 +132,8 @@ export default function RiskOverrides() {
                 )}
               </td>
               {analyst && current !== "ended" && (
-                <td className="px-3 py-2 text-right">
-                  <span className="inline-flex items-center gap-2 text-sm">
+                <td className="whitespace-nowrap px-3 py-2 text-right">
+                  <span className="inline-flex items-center gap-1.5 text-sm">
                     <button type="button" className="text-accent hover:underline" onClick={() => setExtending(o)}>Extend</button>
                     <span aria-hidden className="text-ink-3">·</span>
                     <button type="button" className="text-accent hover:underline" onClick={() => setEnding(o)}>End now</button>

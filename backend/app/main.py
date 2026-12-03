@@ -47,6 +47,7 @@ from .directory.scheduler import DirectoryScheduler
 from .executive import api as executive_api
 from .executive.delivery import ExecReportWorker
 from .external import api as external_api
+from .external import demo as external_demo
 from .external.reputation import api as reputation_api
 from .external.scheduler import ExternalScheduler
 from .geoip.update import GeoipUpdater
@@ -80,6 +81,7 @@ async def lifespan(app: FastAPI):
             auth.bootstrap_admin(session)
         if s.simulation_mode:
             seed_if_empty(s.seed)
+        external_demo.seed_at_startup()
     app.state.simulator = None
     if s.simulation_mode:
         if s.simulator_enabled:

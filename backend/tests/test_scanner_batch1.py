@@ -511,3 +511,44 @@ def test_active_overrides_helpers_pick_this_before_all():
     assert ovr.effective_cvss(9.8, "low", "critical") == 2.5 and ovr.effective_cvss(9.8, "critical", None) == 9.8
     t = ExternalTarget(kind="ip", value="8.8.8.8", token="x")
     assert t.scan_profile in (None, "standard")
+
+
+# ----------------------------------------------------------------------------- demo history
+def test_demo_scan_history_has_events_and_a_working_pdf(client):
+    from app.external import demo
+
+    with db.get_session("default") as s:
+        assert demo.seed(s) is True
+        s.commit()
+    with db.get_session("default") as s:
+        assert demo.seed(s) is False  # idempotent
+    scans = client.get("/api/external/scans").json()
+    assert [x["changes"] for x in scans] == [  # newest first
+        {"new": 1, "fixed": 1, "reopened": 1}, {"new": 1, "fixed": 2, "reopened": 0}, {"new": 5, "fixed": 0, "reopened": 0}]
+    assert scans[-1]["first"] is True
+    latest = client.get(f"/api/external/scans/{scans[0]['id']}/changes").json()
+    assert latest["history_available"] and latest["counts"]["new_systems"] == 1 and latest["counts"]["reopened"] == 1
+    assert latest["compared_with"]["id"] == scans[1]["id"]
+    for sc in scans:
+        r = client.get(f"/api/external/scans/{sc['id']}/changes.pdf")
+        assert r.status_code == 200 and r.content.startswith(b"%PDF") and len(r.content) > 1500
+    assert demo.seed_at_startup() == []  # off in the tests (EXTERNAL_DEMO_DATA=false), nothing named
+
+
+def test_named_demo_org_gets_the_history_next_to_its_existing_scans(client, monkeypatch):
+    from app import config
+    from app.external import demo
+
+    _seed_findings()  # an organisation that already has a (pre-events) scan
+    with db.get_session("default") as s:
+        assert demo.seed(s) is False  # not without being named
+    monkeypatch.setenv("EXTERNAL_DEMO_ORGS", "default")
+    config.reload_settings()
+    try:
+        assert demo.seed_at_startup() == ["default"]
+        assert demo.seed_at_startup() == []  # once
+    finally:
+        monkeypatch.delenv("EXTERNAL_DEMO_ORGS")
+        config.reload_settings()
+    scans = client.get("/api/external/scans").json()
+    assert len(scans) == 4 and sum(1 for x in scans if x["changes"]) == 3

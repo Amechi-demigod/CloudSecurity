@@ -170,6 +170,10 @@ open, new systems) and the lists; `changes.pdf` is the same as a PDF. Scans from
 `history_available: false` ("Change details are kept for scans from <date> onwards", the date of the first scan that
 recorded them). The **Scan history** tab lists the scans with their trigger, systems, would pass / fail and change counts.
 
+Demo data: `app/external/demo.py` adds three simulated scans with their events and a new system (default organisation in
+SIMULATION_MODE unless `EXTERNAL_DEMO_DATA=false`; organisations named in `EXTERNAL_DEMO_ORGS` at the next restart;
+`python -m app.external.demo --org <slug|id|name>`). Idempotent.
+
 ## Disputes
 
 A customer analyst or admin disputes a finding (false positive or compensating control, with a reason; text only). The

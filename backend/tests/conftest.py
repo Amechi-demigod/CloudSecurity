@@ -45,6 +45,8 @@ os.environ.update({
     "COMPLIANCE_REPORT_WORKER_ENABLED": "false",
     "EXECUTIVE_REPORT_WORKER_ENABLED": "false",
     "RISK_OVERRIDE_WORKER_ENABLED": "false",
+    # The simulated attack-surface history is seeded by its own test (external counts elsewhere stay as they were).
+    "EXTERNAL_DEMO_DATA": "false",
     # Device tracking: never download the location databases in tests.
     "GEOIP_AUTO_UPDATE": "false",
     "TRACKING_ALERT_WORKER_ENABLED": "false",
