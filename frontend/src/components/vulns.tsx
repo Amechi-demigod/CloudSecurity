@@ -83,8 +83,8 @@ export function VulnTable({
   );
   const sorted = serverSort ? { ...serverSort, rows } : local;
   const head = [
-    { label: "CVE", sort: "cve", w: 160 },
-    { label: "Priority", sort: "priority", w: 80 },
+    { label: "CVE", sort: "cve", w: 148 },
+    { label: "Priority", sort: "priority", w: 92 },
     { label: "Software", sort: "software", w: 140 },
     { label: "Confidence", key: "confidence", w: 140 },
     ...(showTarget ? [{ label: "Affected", sort: "affected", w: 130 }] : []),
