@@ -4,6 +4,7 @@ import { Link, Navigate, Route, Routes, useLocation, useNavigate } from "react-r
 import { api, type ModuleKey, type Role } from "./api";
 import { useAuth } from "./auth/context";
 import { RequireModule } from "./components/ModuleLocked";
+import { PageErrorBoundary } from "./components/PageErrorBoundary";
 import { ClientBar, ClientSwitcher } from "./components/msp";
 import UserMenu from "./components/UserMenu";
 import { useBrand } from "./lib/brand";
@@ -438,6 +439,7 @@ function Shell() {
               </button>
             </div>
           )}
+          <PageErrorBoundary key={location.pathname}>
           <Routes>
             <Route path="/" element={mspHome ? <Clients /> : <DashboardPage />} />
             <Route path="/compliance" element={<Compliance />} />
@@ -484,6 +486,7 @@ function Shell() {
             <Route path="/admin/audit-log" element={<RequireRole role="admin"><AuditLog /></RequireRole>} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
+          </PageErrorBoundary>
         </main>
       </div>
     </div>

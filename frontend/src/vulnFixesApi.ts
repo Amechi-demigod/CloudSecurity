@@ -181,7 +181,7 @@ export const vulnFixesApi = {
     try {
       return await request<CveDetail>(`/api/vulnerabilities/${encodeURIComponent(id)}`);
     } catch (e) {
-      if (e instanceof ApiError && (e.status === 404 || e.status === 422)) throw new Error(CVE_NOT_FOUND);
+      if (e instanceof ApiError && (e.status === 404 || e.status === 422)) throw new Error(CVE_NOT_FOUND, { cause: e });
       throw e;
     }
   },
