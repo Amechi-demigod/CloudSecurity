@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import math
+import re
 import time
 from datetime import datetime, timedelta
 from typing import Any
@@ -18,6 +20,7 @@ from . import missing
 from .models import DeviceLocation, DeviceTrackingSettings, TrackingOffice
 
 log = logging.getLogger(__name__)
+MOVE_KM = 25.0  # history shows a move only past this distance (city-level accuracy)
 
 MAX_NETWORKS = 50
 ONLINE_WINDOW = timedelta(hours=2)  # "computers there now": checked in within this long
@@ -202,6 +205,28 @@ def _view(loc: DeviceLocation, office_name: str | None, full: bool) -> dict[str,
     return out
 
 
+def _km(a_lat: float, a_lon: float, b_lat: float, b_lon: float) -> float:
+    la1, lo1, la2, lo2 = map(math.radians, (a_lat, a_lon, b_lat, b_lon))
+    h = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2
+    return 2 * 6371 * math.asin(math.sqrt(h))
+
+
+def _base_city(city: str | None) -> str:
+    """'Lagos (Ikoyi)' -> 'lagos': the location database names districts, which change with the address."""
+    return re.sub(r"\s*\(.*?\)", "", city or "").strip().lower()
+
+
+def _moved(a: DeviceLocation, b: DeviceLocation) -> bool:
+    """A real move, not a new internet address in the same area: farther apart than the location's accuracy
+    (city level, 25 km at least), or another city when coordinates are missing."""
+    if a.country_code and b.country_code and a.country_code != b.country_code:
+        return True
+    if None not in (a.latitude, a.longitude, b.latitude, b.longitude):
+        radius = max(a.accuracy_km or 0, b.accuracy_km or 0, MOVE_KM)
+        return _km(a.latitude, a.longitude, b.latitude, b.longitude) > radius
+    return _base_city(a.city) != _base_city(b.city)
+
+
 def device_location(db: Session, device: Device, *, days: int, full: bool) -> dict[str, Any]:
     """Current location and history events of one device. `full`=False (viewers): city and country only."""
     st = get_settings(db, create=False)
@@ -229,15 +254,24 @@ def device_location(db: Session, device: Device, *, days: int, full: bool) -> di
                            .order_by(DeviceLocation.first_seen_at)))
     events: list[dict[str, Any]] = []
     prev: DeviceLocation | None = None
+    anchor: DeviceLocation | None = None  # the last public, off-office place shown in the history
     for r in rows:
         kind = None
         if prev is None or r.office_id != prev.office_id:
             kind = "arrived" if r.office_id else ("private" if r.is_private else "away")
-        if prev is not None and r.country_code and r.country_code != prev.country_code and not r.office_id:
-            kind = "new_country"
-        elif prev is not None and r.office_id == prev.office_id and not r.office_id and r.city != prev.city \
-                and not r.is_private:
+        elif r.is_private:
+            kind = None if prev.is_private else "private"
+        elif not r.office_id and (anchor is None or _moved(anchor, r)):
             kind = "away"
+        if kind == "away" and anchor is not None and r.country_code and r.country_code != anchor.country_code:
+            kind = "new_country"
+        elif kind == "away" and anchor is None and prev is not None and r.country_code \
+                and prev.country_code and r.country_code != prev.country_code:
+            kind = "new_country"
+        if kind in ("away", "new_country"):
+            anchor = r
+        elif kind == "arrived":
+            anchor = None
         prev = r
         if kind and r.first_seen_at >= since:
             o = names.get(r.office_id) if r.office_id else None
