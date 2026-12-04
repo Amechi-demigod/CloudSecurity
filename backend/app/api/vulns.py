@@ -15,6 +15,7 @@ from ..auth import audit, client_ip, require_analyst
 from ..db import get_db
 from ..engine.risk import noise_reduction
 from ..models import Device, User, Vulnerability, VulnFeedStatus, VulnMatchState, utcnow
+from ..multi import matches, multi
 from ..schemas import VulnerabilityOut
 from ..services import risk_overrides
 from ..sorting import sort_rows
@@ -74,13 +75,17 @@ def vuln_out(v: Vulnerability, names: dict[str, str] | None = None) -> Vulnerabi
 CHANGED_DAYS = {"new_7": 7, "new_30": 30, "fixed_7": 7, "fixed_30": 30}
 
 
-def _filtered(stmt, *, status: str, scope: str | None, in_use, internet_exposed, priority, severity, asset_id,
+VULN_STATUSES = ("open", "resolved", "accepted", "all")
+VULN_SOURCES = ("simulated", "nvd", "osv", "eol", "external")
+
+
+def _filtered(stmt, *, status, scope: str | None, in_use, internet_exposed, priority, severity, asset_id,
               device_id, cve_id, kev, package, source, network_device_id=None, confidence=None, changed=None):
     if changed and changed.startswith("fixed"):  # "Fixed in the last N days" means resolved ones
         cutoff = utcnow() - timedelta(days=CHANGED_DAYS[changed])
         stmt = stmt.where(Vulnerability.status == "resolved", Vulnerability.resolved_at >= cutoff)
-    elif status != "all":
-        stmt = stmt.where(Vulnerability.status == status)
+    elif (statuses := multi(status, VULN_STATUSES, "status") or ["open"]) and "all" not in statuses:
+        stmt = stmt.where(matches(Vulnerability.status, statuses))
     if changed and changed.startswith("new"):
         stmt = stmt.where(Vulnerability.first_seen >= utcnow() - timedelta(days=CHANGED_DAYS[changed]))
     if confidence:
@@ -95,10 +100,10 @@ def _filtered(stmt, *, status: str, scope: str | None, in_use, internet_exposed,
         stmt = stmt.where(Vulnerability.in_use.is_(in_use))
     if internet_exposed is not None:
         stmt = stmt.where(Vulnerability.internet_exposed.is_(internet_exposed))
-    if priority:
-        stmt = stmt.where(Vulnerability.priority == priority)
-    if severity:
-        stmt = stmt.where(Vulnerability.severity == severity)
+    if priorities := multi(priority):
+        stmt = stmt.where(matches(Vulnerability.priority, priorities))
+    if severities := multi(severity):
+        stmt = stmt.where(matches(Vulnerability.severity, severities))
     if asset_id:
         stmt = stmt.where(Vulnerability.asset_id == asset_id)
     if device_id:
@@ -112,20 +117,22 @@ def _filtered(stmt, *, status: str, scope: str | None, in_use, internet_exposed,
             or_(Vulnerability.kev.is_(False), Vulnerability.kev.is_(None)))
     if package:
         stmt = stmt.where(func.lower(Vulnerability.package).like(f"%{package.lower()}%"))
-    if source:
-        stmt = stmt.where(Vulnerability.source == source)
+    if sources := multi(source, VULN_SOURCES, "source"):
+        stmt = stmt.where(matches(Vulnerability.source, sources))
     return stmt
 
 
 class Filters:
-    def __init__(self, status: str = Query("open", pattern="^(open|resolved|accepted|all)$"),
+    def __init__(self, status: list[str] = Query(["open"], description="open|resolved|accepted|all, one or several"),
                  scope: str | None = Query(None, pattern="^(asset|device|network)$",
                                            description="asset (cloud / sensor hosts), device (laptops) or network device"),
-                 in_use: bool | None = None, internet_exposed: bool | None = None, priority: str | None = None,
-                 severity: str | None = None, asset_id: str | None = None, device_id: str | None = None,
+                 in_use: bool | None = None, internet_exposed: bool | None = None,
+                 priority: list[str] | None = Query(None, description="One or several priorities"),
+                 severity: list[str] | None = Query(None, description="One or several severities"),
+                 asset_id: str | None = None, device_id: str | None = None,
                  cve_id: str | None = None, kev: bool | None = None, network_device_id: str | None = None,
                  package: str | None = Query(None, max_length=128, description="software / package name contains"),
-                 source: str | None = Query(None, pattern="^(simulated|nvd|osv|eol|external)$"),
+                 source: list[str] | None = Query(None, description="simulated|nvd|osv|eol|external, one or several"),
                  confidence: str | None = Query(None, pattern="^(confirmed|banner|inferred)$",
                                                 description="how sure the match is"),
                  changed: str | None = Query(None, pattern="^(new_7|new_30|fixed_7|fixed_30)$",

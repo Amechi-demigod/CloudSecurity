@@ -14,6 +14,7 @@ from ..db import get_db
 from ..engine import posture
 from ..engine.detection import DETECTION_RULES
 from ..models import NON_CLOUD_SOURCES, Alert, Asset, Finding, Relationship, User, Vulnerability, get_asset, utcnow
+from ..multi import matches, multi
 from ..notifications import builtin as notify
 from ..schemas import (
     AlertOut,
@@ -49,26 +50,34 @@ def finding_out(f: Finding) -> FindingOut:
     return o
 
 
+def _tag_matches(tags: dict | None, wanted: list[str]) -> bool:
+    """True if the asset has one of the wanted tags: "key=value" (exact) or "key" (any value)."""
+    for w in wanted:
+        k, sep, v = w.partition("=")
+        if k in (tags or {}) and (not sep or str((tags or {})[k]) == v):
+            return True
+    return False
+
+
 def _asset_rows(db: Session, *, type, provider, source, subscription_id, region, internet_exposed, q,
-                removed) -> list[AssetSummary]:
+                removed, tag=None, privileged=None) -> list[AssetSummary]:
+    """Filters take one value or several (comma-separated / repeated): the asset matches any of them."""
     stmt = select(Asset).where(Asset.removed_at.is_not(None) if removed else Asset.removed_at.is_(None),
                                Asset.source.not_in(NON_CLOUD_SOURCES))
-    if type:
-        stmt = stmt.where(Asset.type == type)
-    if provider:
-        stmt = stmt.where(Asset.provider == provider)
-    if source:
-        stmt = stmt.where(Asset.source == source)
-    if subscription_id:
-        stmt = stmt.where(Asset.subscription_id == subscription_id)
-    if region:
-        stmt = stmt.where(Asset.region == region)
+    for col, vals in ((Asset.type, multi(type)), (Asset.provider, multi(provider)), (Asset.source, multi(source)),
+                      (Asset.subscription_id, multi(subscription_id)), (Asset.region, multi(region))):
+        if vals:
+            stmt = stmt.where(matches(col, vals))
     if internet_exposed is not None:
         stmt = stmt.where(Asset.internet_exposed.is_(internet_exposed))
     if q:
         like = f"%{q.lower()}%"
         stmt = stmt.where(or_(func.lower(Asset.name).like(like), Asset.id.like(like)))
     assets = list(db.scalars(stmt.order_by(Asset.type, Asset.name)))
+    if wanted_tags := multi(tag):
+        assets = [a for a in assets if _tag_matches(a.tags, wanted_tags)]
+    if privileged is not None:  # identities with admin rights (the dashboard's "Privileged identities")
+        assets = [a for a in assets if dashboards.is_privileged(a) == privileged]
 
     nf = Counter(a for (a,) in db.execute(select(Finding.asset_id).where(Finding.status == "open")))
     nv: Counter = Counter()
@@ -89,18 +98,21 @@ def _asset_rows(db: Session, *, type, provider, source, subscription_id, region,
 @router.get("/assets", response_model=list[AssetSummary])
 def list_assets(
     db: Session = Depends(get_db),
-    type: str | None = None,
-    provider: str | None = None,
-    source: str | None = None,
-    subscription_id: str | None = None,
-    region: str | None = None,
+    type: list[str] | None = Query(None, description="One or several asset types (comma-separated or repeated)"),
+    provider: list[str] | None = Query(None, description="One or several clouds"),
+    source: list[str] | None = Query(None, description="One or several discovery sources"),
+    subscription_id: list[str] | None = Query(None, description="One or several accounts / subscriptions / projects"),
+    region: list[str] | None = Query(None, description="One or several regions"),
     internet_exposed: bool | None = None,
+    tag: list[str] | None = Query(None, description="key=value (or key): has one of these tags"),
+    privileged: bool | None = Query(None, description="true: identities with admin rights only"),
     q: str | None = Query(None, description="Substring match on name / id"),
     removed: bool = Query(False, description="true: the removed tab (cloud resources that no longer exist, "
                                              "kept for history); default: active assets"),
 ):
     return _asset_rows(db, type=type, provider=provider, source=source, subscription_id=subscription_id,
-                       region=region, internet_exposed=internet_exposed, q=q, removed=removed)
+                       region=region, internet_exposed=internet_exposed, q=q, removed=removed, tag=tag,
+                       privileged=privileged)
 
 
 ASSET_EXPORT_COLUMNS = ["name", "type", "provider", "subscription_id", "subscription_name", "resource_group",
@@ -115,18 +127,21 @@ def export_assets(
     format: str = Query("csv", pattern="^(csv|json)$"),
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
-    type: str | None = None,
-    provider: str | None = None,
-    source: str | None = None,
-    subscription_id: str | None = None,
-    region: str | None = None,
+    type: list[str] | None = Query(None),
+    provider: list[str] | None = Query(None),
+    source: list[str] | None = Query(None),
+    subscription_id: list[str] | None = Query(None),
+    region: list[str] | None = Query(None),
     internet_exposed: bool | None = None,
+    tag: list[str] | None = Query(None),
+    privileged: bool | None = None,
     q: str | None = Query(None, description="Substring match on name / id"),
     removed: bool = False,
 ):
     """Every cloud resource matching the Cloud resources page filters, as CSV or JSON (all columns)."""
     assets = _asset_rows(db, type=type, provider=provider, source=source, subscription_id=subscription_id,
-                         region=region, internet_exposed=internet_exposed, q=q, removed=removed)
+                         region=region, internet_exposed=internet_exposed, q=q, removed=removed, tag=tag,
+                         privileged=privileged)
     exports.check_row_limit(len(assets))
     rows = [{"name": a.name, "type": a.type, "provider": a.provider, "subscription_id": a.subscription_id,
              "subscription_name": a.subscription_name, "resource_group": a.resource_group, "region": a.region,
@@ -139,6 +154,15 @@ def export_assets(
           rows=len(rows))
     db.commit()
     return exports.export_response(format, rows, ASSET_EXPORT_COLUMNS, "cloud-resources")
+
+
+def _tag_facets(db: Session, cloud) -> list[str]:
+    """The "key=value" tags in use on active cloud resources (most used first, at most 200)."""
+    n: Counter = Counter()
+    for (tags,) in db.execute(select(Asset.tags).where(Asset.removed_at.is_(None), cloud)):
+        for k, v in (tags or {}).items():
+            n[f"{k}={v}"] += 1
+    return [t for t, _ in sorted(n.items(), key=lambda x: (-x[1], x[0]))[:200]]
 
 
 @router.get("/assets/facets")
@@ -157,6 +181,7 @@ def asset_facets(db: Session = Depends(get_db)):
         "providers": distinct(Asset.provider),
         "sources": distinct(Asset.source),
         "regions": distinct(Asset.region),
+        "tags": _tag_facets(db, cloud),
         # tab counts of the inventory page
         "counts": {"active": db.scalar(select(func.count()).select_from(Asset).where(Asset.removed_at.is_(None), cloud)) or 0,
                    "removed": db.scalar(select(func.count()).select_from(Asset)
@@ -202,13 +227,14 @@ def asset_detail(id: str, db: Session = Depends(get_db)):
 @router.get("/findings", response_model=list[FindingOut])
 def list_findings(
     db: Session = Depends(get_db),
-    severity: str | None = None,
-    status: str | None = Query("open", description="open|resolved|suppressed|all"),
+    severity: list[str] | None = Query(None, description="One or several severities (comma-separated or repeated)"),
+    status: list[str] | None = Query(["open"], description="open|resolved|suppressed|all, one or several"),
     rule_id: str | None = None,
     asset_id: str | None = None,
-    source: str | None = None,
-    provider: str | None = Query(None, description="Cloud of the affected asset: azure|aws|gcp"),
-    subscription_id: str | None = Query(None, description="Azure subscription, AWS account or GCP project"),
+    source: list[str] | None = Query(None, description="One or several sources"),
+    provider: list[str] | None = Query(None, description="Cloud of the affected asset: azure|aws|gcp, one or several"),
+    subscription_id: list[str] | None = Query(None, description="Azure subscription, AWS account or GCP project, "
+                                                               "one or several"),
     compliance: str | None = Query(None, description="Substring of a compliance control, e.g. 'CIS Azure 6'"),
     close_reason: str | None = Query(None, description="Why a resolved finding was closed: resource_removed"),
     category: str | None = Query(None, description="Dashboard category: Network, Storage, Identity, Databases, "
@@ -222,10 +248,12 @@ def list_findings(
         if category not in dashboards.CATEGORIES:
             raise HTTPException(422, f"category must be one of {', '.join(dashboards.CATEGORIES)}")
         stmt = stmt.where(dashboards.category_filter(category))
+    severity, status, source = multi(severity), multi(status), multi(source)
+    provider, subscription_id = multi(provider), multi(subscription_id)
     if severity:
-        stmt = stmt.where(Finding.severity == severity)
-    if status and status != "all":
-        stmt = stmt.where(Finding.status == status)
+        stmt = stmt.where(matches(Finding.severity, severity))
+    if status and "all" not in status:
+        stmt = stmt.where(matches(Finding.status, status))
     if close_reason:
         stmt = stmt.where(Finding.close_reason == close_reason)
     if rule_id:
@@ -233,13 +261,13 @@ def list_findings(
     if asset_id:
         stmt = stmt.where(Finding.asset_id == asset_id)
     if source:
-        stmt = stmt.where(Finding.source == source)
+        stmt = stmt.where(matches(Finding.source, source))
     if provider or subscription_id:
         stmt = stmt.join(Asset, Finding.asset_id == Asset.id)
         if provider:
-            stmt = stmt.where(Asset.provider == provider)
+            stmt = stmt.where(matches(Asset.provider, provider))
         if subscription_id:
-            stmt = stmt.where(Asset.subscription_id == subscription_id)
+            stmt = stmt.where(matches(Asset.subscription_id, subscription_id))
     rows = list(db.scalars(stmt).unique())
     if compliance:
         rows = [f for f in rows if any(compliance.lower() in c.lower() for c in f.compliance or [])]

@@ -356,7 +356,7 @@ def risk_score(db: Session, w: Window, findings: dict[str, int], alerts: dict[st
 
 
 def exposure_items(db: Session, w: Window) -> list[dict]:
-    return exposure_svc.exposure_items(db, subscription=w.account, with_paths=False)["items"]
+    return exposure_svc.exposure_items(db, subscription=[w.account] if w.account else None, with_paths=False)["items"]
 
 
 def _item_open_ports(item: dict, controls: dict[str, dict]) -> set[int]:
@@ -974,7 +974,7 @@ def exposure(db: Session, w: Window) -> dict[str, Any]:
             "exposed_assets": {"value": len(items), "delta": delta(len(items), base, "exposed_assets"),
                                "parts": _group_parts(types)},
             "mgmt_ports": {"value": sum(ports.values()), "delta": delta(sum(ports.values()), base, "mgmt_ports"),
-                           "parts": [{"key": k, "label": label, "count": ports[k], "port": p[0]}
+                           "parts": [{"key": k, "label": label, "count": ports[k], "port": p[0], "ports": list(p)}
                                      for k, label, p in MANAGEMENT_PORTS if ports[k]]},
             "data_stores": {"value": sum(stores.values()), "delta": delta(sum(stores.values()), base,
                                                                          "exposed_data_stores"),
