@@ -1,4 +1,5 @@
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useUrlState } from "./useUrlState";
 
 /**
@@ -28,6 +29,40 @@ export function patchParams(search: string, patch: Record<string, string | numbe
 export function writeParams(patch: Record<string, string | number | null>, defaults: Record<string, string> = {}): void {
   const next = patchParams(window.location.search, patch, defaults);
   window.history.replaceState(window.history.state, "", `${window.location.pathname}${next}${window.location.hash}`);
+}
+
+/** Split a multi-value filter ("a,b" or a single value) into its values; empty parts are dropped. */
+export function splitMulti(s: string | null | undefined): string[] {
+  return (s ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+}
+
+/** The values of a multi-select filter in the query string (?type=a,b; repeated ?type=a&type=b also work). */
+export function readMulti(params: URLSearchParams, key: string): string[] {
+  return [...new Set(params.getAll(key).flatMap(splitMulti))];
+}
+
+/**
+ * A multi-select filter kept in the URL as comma-separated values (?type=redis_cache,sql_server). A single
+ * value (old links) reads as a list of one. An empty list removes the key; changes replace the history entry.
+ */
+export function useUrlMulti(key: string): [string[], (v: string[]) => void] {
+  const [params, setParams] = useSearchParams();
+  const raw = params.getAll(key).join("|");
+  const value = useMemo(() => [...new Set(raw.split("|").flatMap(splitMulti))], [raw]);
+  const set = useCallback(
+    (v: string[]) =>
+      setParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.delete(key);
+          if (v.length) next.set(key, v.join(","));
+          return next;
+        },
+        { replace: true },
+      ),
+    [key, setParams],
+  );
+  return [value, set];
 }
 
 /** A 1-based page number kept in the URL (?page=3). Page 1 is not written. */

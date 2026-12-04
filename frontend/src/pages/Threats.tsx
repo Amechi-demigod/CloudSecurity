@@ -4,11 +4,17 @@ import { useSearchParams } from "react-router-dom";
 import { api, type Alert } from "../api";
 import { useAuth } from "../auth/context";
 import AssetDrawer from "../components/AssetDrawer";
-import { Button, Card, Empty, ErrorNote, FilterBar, FilterChips, FilterSelect, PageHeader, Pill, Segments, SeverityBadge, Tag, type PillTone } from "../components/ui";
+import { Button, Card, Empty, ErrorNote, FilterBar, FilterChips, FilterMulti, FromDashboardBanner, PageHeader, Pill, SeverityBadge, Tag, type PillTone } from "../components/ui";
 import { TYPE_LABEL, fmtAgo, fmtTime } from "../lib/format";
 import { useApi } from "../lib/useApi";
-import { useUrlState } from "../lib/useUrlState";
+import { multiChips } from "../lib/multiFilter";
+import { useUrlMulti } from "../lib/urlState";
 import { PAGE_INFO } from "../lib/pageInfo";
+
+const STATUS_OPTIONS = [{ value: "open", label: "Open" }, { value: "acknowledged", label: "Investigating" }, { value: "resolved", label: "Fixed" }];
+const STATUSES = STATUS_OPTIONS.map((o) => o.value);
+const ACTIVE = ["open", "acknowledged"];
+const SEVERITY_OPTIONS = ["critical", "high", "medium", "low"].map((value) => ({ value, label: value }));
 
 const SEV_TONE: Record<string, PillTone> = { critical: "critical", high: "high", medium: "medium", low: "neutral" };
 
@@ -116,13 +122,17 @@ function AlertDetailPanel({ id, onChanged, onAsset }: { id: string; onChanged: (
 export default function Threats() {
   const { platformAdmin } = useAuth();
   // Deep link from notifications: /threats?alert=<id>
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const linked = params.get("alert");
-  const [status, setStatus] = useUrlState("status", linked ? "all" : "");
-  const [severity, setSeverity] = useUrlState("severity");
+  const [statusSel, setStatus] = useUrlMulti("status");
+  // No status chosen means the active ones (not fixed); a link to one alert (?alert=) and the old ?status=all show every status.
+  const status = statusSel.includes("all") || (linked && statusSel.length === 0) ? STATUSES : statusSel.length === 0 ? ACTIVE : statusSel;
+  const statusKey = status.join(",");
+  const isDefaultStatus = statusKey === ACTIVE.join(",");
+  const [severity, setSeverity] = useUrlMulti("severity");
   const [selected, setSelected] = useState<string | null>(linked);
   const [asset, setAsset] = useState<string | null>(null);
-  const alerts = useApi(() => api.alerts({ status: status || undefined, severity: severity || undefined }), [status, severity], 5000);
+  const alerts = useApi(() => api.alerts({ status: statusKey, severity: severity.join(",") || undefined }), [statusKey, severity.join(",")], 5000);
   const [eventSource, setEventSource] = useState("");
   const events = useApi(() => api.events(40, eventSource || undefined), [eventSource], 3000);
   const current = selected ?? alerts.data?.[0]?.id ?? null;
@@ -135,22 +145,18 @@ export default function Threats() {
         subtitle="Suspicious activity seen on your devices and servers."
       />
       <ErrorNote error={alerts.error} />
+      <FromDashboardBanner count={alerts.data?.length} noun="threats" />
       <FilterBar count={alerts.data ? `${alerts.data.length} ${alerts.data.length === 1 ? "threat" : "threats"}` : undefined}>
-        <Segments
-          label="Status"
-          value={status}
-          onChange={setStatus}
-          options={[
-            { value: "", label: "Active" },
-            { value: "open", label: "Open" },
-            { value: "acknowledged", label: "Investigating" },
-            { value: "resolved", label: "Fixed" },
-            { value: "all", label: "All" },
-          ]}
-        />
-        <FilterSelect label="Severity" value={severity} onChange={setSeverity} options={["", "critical", "high", "medium", "low"]} />
+        <FilterMulti label="Status" values={status} onChange={setStatus} options={STATUS_OPTIONS} />
+        <FilterMulti label="Severity" values={severity} onChange={setSeverity} options={SEVERITY_OPTIONS} />
       </FilterBar>
-      <FilterChips chips={severity ? [{ label: "Severity", value: severity, onRemove: () => setSeverity("") }] : []} onClearAll={() => setSeverity("")} />
+      <FilterChips
+        chips={[
+          ...multiChips({ label: "Severity", values: severity, options: SEVERITY_OPTIONS, labelOf: (v) => v, onChange: setSeverity }),
+          ...(isDefaultStatus ? [] : multiChips({ label: "Status", values: status, options: STATUS_OPTIONS, labelOf: (v) => STATUS_OPTIONS.find((o) => o.value === v)?.label ?? v, onChange: setStatus })),
+        ]}
+        onClearAll={() => setParams(new URLSearchParams(linked ? { alert: linked } : {}), { replace: true })}
+      />
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
         <Card title="Threats">
           {alerts.data && alerts.data.length === 0 && <Empty>No threats right now.</Empty>}

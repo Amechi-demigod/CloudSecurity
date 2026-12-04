@@ -5,14 +5,16 @@ import { useAuth } from "../auth/context";
 import AssetDrawer from "../components/AssetDrawer";
 import { ConfidenceInfo } from "../components/confidence";
 import { HandleFindingDialog } from "../components/HandleFindingDialog";
-import { Button, Card, Empty, ErrorNote, FilterBar, FilterChips, FilterSearch, FilterSelect, NameCell, NumCell, None, PageHeader, Pill, PillRow, RiskBar, Stat, Table, TextCell, type FilterChip, type PillTone } from "../components/ui";
+import { Button, Card, Empty, ErrorNote, FilterBar, FilterChips, FilterMulti, FilterSearch, FilterSelect, FromDashboardBanner, NameCell, NumCell, None, PageHeader, Pill, PillRow, RiskBar, Stat, Table, TextCell, type PillTone } from "../components/ui";
 import { CvssNote, FeedStatus, VulnTable } from "../components/vulns";
 import { riskOverridesApi } from "../externalApi";
 import { useApi } from "../lib/useApi";
 import { useSort, useSortState } from "../lib/useSort";
+import { useUrlMulti } from "../lib/urlState";
 import { useUrlState } from "../lib/useUrlState";
 import { PAGE_INFO } from "../lib/pageInfo";
 import { CONFIDENCE_LABEL } from "../lib/vulns";
+import { multiChips } from "../lib/multiFilter";
 
 const CHANGED_LABEL: Record<string, string> = {
   new_7: "New in the last 7 days",
@@ -24,22 +26,30 @@ const CHANGED_LABEL: Record<string, string> = {
 const VIEWS = ["Vulnerabilities", "By CVE", "By software", "Coverage"] as const;
 type View = (typeof VIEWS)[number];
 
+const STATUS_OPTIONS = [{ value: "open", label: "Open" }, { value: "accepted", label: "Accepted" }, { value: "resolved", label: "Fixed" }];
+const STATUSES = STATUS_OPTIONS.map((o) => o.value);
+const LEVEL_OPTIONS = ["critical", "high", "medium", "low"].map((value) => ({ value, label: value }));
+
 const SEV_TONE: Record<string, PillTone> = { critical: "critical", high: "high", medium: "medium", low: "neutral" };
 
 type Filters = Record<string, string | boolean | undefined>;
 
 export default function Vulnerabilities() {
-  const [params] = useSearchParams(); // deep links: ?asset=<id> opens the resource, ?cve=<id>, ?device=<id>
+  const [params, setParams] = useSearchParams(); // deep links: ?asset=<id> opens the resource, ?cve=<id>, ?device=<id>
   const [view, setView] = useState<View>("Vulnerabilities");
   const [target, setTarget] = useState(params.get("device") ? "device" : params.get("scope") ?? "");
   const [runtime, setRuntime] = useUrlState("runtime", "all");
-  const [severity, setSeverity] = useUrlState("severity");
-  const [priority, setPriority] = useUrlState("priority");
+  const [severity, setSeverity] = useUrlMulti("severity");
+  const [priority, setPriority] = useUrlMulti("priority");
   const [kevParam, setKevParam] = useUrlState("kev"); // ?kev=1 (dashboard links)
   const kevOnly = kevParam === "1";
   const setKevOnly = (on: boolean) => setKevParam(on ? "1" : "");
   const [software, setSoftware] = useState("");
-  const [status, setStatus] = useState("open");
+  const [statusSel, setStatus] = useUrlMulti("status");
+  // No status chosen means the default, open; the old ?status=all means every status.
+  const status = statusSel.length === 0 ? ["open"] : statusSel.includes("all") ? STATUSES : statusSel;
+  const statusKey = status.join(",");
+  const isDefaultStatus = statusKey === "open";
   const [confidence, setConfidence] = useUrlState("confidence"); // confirmed | banner | inferred
   const [changed, setChanged] = useUrlState("changed"); // new_7 | new_30 | fixed_7 | fixed_30
   const [handling, setHandling] = useState<Vulnerability | null>(null);
@@ -56,11 +66,11 @@ export default function Vulnerabilities() {
   const filters: Filters = {
     scope: target || undefined,
     in_use: target === "device" || runtime === "all" ? undefined : runtime === "in_use",
-    severity: severity || undefined,
-    priority: priority || undefined,
+    severity: severity.join(",") || undefined,
+    priority: priority.join(",") || undefined,
     kev: kevOnly ? true : undefined,
     package: software.trim() || undefined,
-    status,
+    status: statusKey,
     confidence: confidence || undefined,
     changed: changed || undefined,
     cve_id: cve.trim() || undefined,
@@ -160,13 +170,14 @@ export default function Vulnerabilities() {
 
       {view !== "Coverage" && (
         <>
+          <FromDashboardBanner count={view === "Vulnerabilities" ? list.data?.length : undefined} noun="vulnerabilities" />
           <FilterBar
             count={view === "Vulnerabilities" && list.data ? `${list.data.length} vulnerabilities` : undefined}
-            moreActive={[runtime !== "all" && target !== "device" ? runtime : "", priority, cve.trim()].filter(Boolean).length}
+            moreActive={[runtime !== "all" && target !== "device" ? runtime : "", priority.length, cve.trim()].filter(Boolean).length}
             more={
               <>
                 {target !== "device" && <FilterSelect label="Runtime" value={runtime} onChange={setRuntime} options={[{ value: "all", label: "All" }, { value: "in_use", label: "In use" }, { value: "dormant", label: "Not in use" }]} />}
-                {view === "Vulnerabilities" && <FilterSelect label="Priority" value={priority} onChange={setPriority} options={["", "critical", "high", "medium", "low"]} />}
+                {view === "Vulnerabilities" && <FilterMulti label="Priority" values={priority} onChange={setPriority} options={LEVEL_OPTIONS} />}
                 <FilterSearch value={cve} onChange={setCve} placeholder="CVE-…" label="Filter by CVE" />
                 {view === "Vulnerabilities" && (
                   <FilterSelect
@@ -187,8 +198,8 @@ export default function Vulnerabilities() {
           >
             <FilterSearch value={software} onChange={setSoftware} placeholder="Software or package" label="Filter by software" />
             <FilterSelect label="Where" value={target} onChange={setTarget} options={[{ value: "", label: "All" }, { value: "asset", label: "Cloud workloads & servers" }, { value: "device", label: "Computers" }]} />
-            <FilterSelect label="Severity" value={severity} onChange={setSeverity} options={["", "critical", "high", "medium", "low"]} />
-            <FilterSelect label="Status" value={status} onChange={setStatus} options={[{ value: "open", label: "Open" }, { value: "accepted", label: "Accepted" }, { value: "resolved", label: "Fixed" }, { value: "all", label: "All" }]} />
+            <FilterMulti label="Severity" values={severity} onChange={setSeverity} options={LEVEL_OPTIONS} />
+            <FilterMulti label="Status" values={status} onChange={setStatus} options={STATUS_OPTIONS} />
             <span className="inline-flex items-center">
               <FilterSelect
                 label="Confidence"
@@ -212,7 +223,7 @@ export default function Vulnerabilities() {
             />
             {view === "Vulnerabilities" && summary.data && (
               <span className="text-sm text-ink-3" aria-live="polite">
-                {summary.data.total} {status === "open" ? "open" : "shown"} · {summary.data.by_confidence.confirmed} confirmed · {summary.data.by_confidence.banner} from banner · {summary.data.by_confidence.inferred} inferred
+                {summary.data.total} {isDefaultStatus ? "open" : "shown"} · {summary.data.by_confidence.confirmed} confirmed · {summary.data.by_confidence.banner} from banner · {summary.data.by_confidence.inferred} inferred
               </span>
             )}
             <label className="inline-flex h-8 items-center gap-1.5 text-sm text-ink-2">
@@ -225,31 +236,24 @@ export default function Vulnerabilities() {
             )}
           </FilterBar>
           <FilterChips
-            chips={
-              [
-                software.trim() && { label: "Software", value: software, onRemove: () => setSoftware("") },
-                target && { label: "Where", value: target === "device" ? "Computers" : "Cloud workloads & servers", onRemove: () => setTarget("") },
-                severity && { label: "Severity", value: severity, onRemove: () => setSeverity("") },
-                status !== "open" && { label: "Status", value: status === "resolved" ? "Fixed" : status === "accepted" ? "Accepted" : "All", onRemove: () => setStatus("open") },
-                confidence && { label: "Confidence", value: CONFIDENCE_LABEL[confidence as VulnConfidence] ?? confidence, onRemove: () => setConfidence("") },
-                changed && { label: "Changed", value: CHANGED_LABEL[changed] ?? changed, onRemove: () => setChanged("") },
-                kevOnly && { label: "Exploited", value: "Being exploited now", onRemove: () => setKevOnly(false) },
-                runtime !== "all" && target !== "device" && { label: "Runtime", value: runtime === "in_use" ? "In use" : "Not in use", onRemove: () => setRuntime("all") },
-                priority && { label: "Priority", value: priority, onRemove: () => setPriority("") },
-                cve.trim() && { label: "CVE", value: cve, onRemove: () => setCve("") },
-              ].filter((c): c is FilterChip => !!c)
-            }
+            chips={[
+              ...(software.trim() ? [{ label: "Software", value: software, onRemove: () => setSoftware("") }] : []),
+              ...(target ? [{ label: "Where", value: target === "device" ? "Computers" : "Cloud workloads & servers", onRemove: () => setTarget("") }] : []),
+              ...multiChips({ label: "Severity", values: severity, options: LEVEL_OPTIONS, labelOf: (v) => v, onChange: setSeverity }),
+              ...(isDefaultStatus ? [] : multiChips({ label: "Status", values: status, options: STATUS_OPTIONS, labelOf: (v) => STATUS_OPTIONS.find((o) => o.value === v)?.label ?? v, onChange: setStatus })),
+              ...(confidence ? [{ label: "Confidence", value: CONFIDENCE_LABEL[confidence as VulnConfidence] ?? confidence, onRemove: () => setConfidence("") }] : []),
+              ...(changed ? [{ label: "Changed", value: CHANGED_LABEL[changed] ?? changed, onRemove: () => setChanged("") }] : []),
+              ...(kevOnly ? [{ label: "Exploited", value: "Being exploited now", onRemove: () => setKevOnly(false) }] : []),
+              ...(runtime !== "all" && target !== "device" ? [{ label: "Runtime", value: runtime === "in_use" ? "In use" : "Not in use", onRemove: () => setRuntime("all") }] : []),
+              ...multiChips({ label: "Priority", values: priority, options: LEVEL_OPTIONS, labelOf: (v) => v, onChange: setPriority }),
+              ...(cve.trim() ? [{ label: "CVE", value: cve, onRemove: () => setCve("") }] : []),
+            ]}
             onClearAll={() => {
               setSoftware("");
               setTarget("");
-              setSeverity("");
-              setStatus("open");
-              setConfidence("");
-              setChanged("");
-              setKevOnly(false);
-              setRuntime("all");
-              setPriority("");
               setCve("");
+              // one update for every filter kept in the URL (separate updates would overwrite each other)
+              setParams(new URLSearchParams(params.get("device") ? { device: params.get("device") ?? "" } : {}), { replace: true });
             }}
           />
         </>

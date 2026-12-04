@@ -5,27 +5,37 @@ import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { api, type Finding } from "../api";
 import { useAuth } from "../auth/context";
 import AssetDrawer from "../components/AssetDrawer";
-import { Button, Card, Empty, ErrorNote, FilterBar, FilterChips, FilterSearch, FilterSelect, NameCell, PageHeader, Pill, PillRow, Segments, Table, TextCell, type FilterChip, type PillTone } from "../components/ui";
+import { Button, Card, Empty, ErrorNote, FilterBar, FilterChips, FilterMulti, FilterSearch, FilterSelect, FromDashboardBanner, NameCell, PageHeader, Pill, PillRow, Table, TextCell, type FilterChip, type PillTone } from "../components/ui";
 import { PROVIDER_LABEL, TYPE_LABEL, fmtAgo } from "../lib/format";
 import { useApi } from "../lib/useApi";
 import { useSortState } from "../lib/useSort";
+import { useUrlMulti } from "../lib/urlState";
 import { useUrlState } from "../lib/useUrlState";
 import { PAGE_INFO } from "../lib/pageInfo";
+import { multiChips } from "../lib/multiFilter";
 
 const SEV_TONE: Record<string, PillTone> = { critical: "critical", high: "high", medium: "medium", low: "neutral" };
 
+const STATUS_OPTIONS = [{ value: "open", label: "Open" }, { value: "resolved", label: "Fixed" }, { value: "suppressed", label: "Snoozed" }];
+const STATUSES = STATUS_OPTIONS.map((o) => o.value);
+const SEVERITY_OPTIONS = ["critical", "high", "medium", "low"].map((value) => ({ value, label: value }));
+
 export default function Findings() {
   // Deep links: ?severity=, ?status=, ?provider=, ?compliance=, ?category=, ?subscription= (dashboards); ?rule= (compliance); ?finding=<id> redirects below
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const linked = params.get("finding");
-  const [severity, setSeverity] = useUrlState("severity");
-  const [status, setStatus] = useUrlState("status", "open");
-  const [source, setSource] = useUrlState("source");
-  const [provider, setProvider] = useUrlState("provider");
+  const [severity, setSeverity] = useUrlMulti("severity");
+  const [statusSel, setStatus] = useUrlMulti("status");
+  // No status chosen means the default, open issues; the old ?status=all means every status.
+  const status = statusSel.length === 0 ? ["open"] : statusSel.includes("all") ? STATUSES : statusSel;
+  const statusKey = status.join(",");
+  const [source, setSource] = useUrlMulti("source");
+  const [provider, setProvider] = useUrlMulti("provider");
   const [compliance, setCompliance] = useUrlState("compliance");
   // Set by dashboard links only (no control on this page): finding category and cloud account.
   const [category, setCategory] = useUrlState("category");
-  const [subscription, setSubscription] = useUrlState("subscription");
+  const [subscription, setSubscription] = useUrlMulti("subscription");
+  const { data: facets } = useApi(api.facets, []);
   const [rule, setRule] = useUrlState("rule");
   // Closed findings only: "removed" = closed because the cloud resource no longer exists.
   const [reason, setReason] = useUrlState("reason");
@@ -40,43 +50,38 @@ export default function Findings() {
   const { data, error, reload, loading } = useApi(
     () =>
       api.findings({
-        severity: severity || undefined,
-        status,
-        source: source || undefined,
-        provider: provider || undefined,
+        severity: severity.join(",") || undefined,
+        status: statusKey,
+        source: source.join(",") || undefined,
+        provider: provider.join(",") || undefined,
         compliance: compliance || undefined,
         category: category || undefined,
-        subscription_id: subscription || undefined,
+        subscription_id: subscription.join(",") || undefined,
         rule_id: rule || undefined,
         close_reason: reason === "removed" ? "resource_removed" : undefined,
         sort: sorted.sort.key,
         dir: sorted.sort.dir,
       }),
-    [severity, status, source, provider, compliance, category, subscription, rule, reason, sorted.sort.key, sorted.sort.dir],
+    [severity.join(","), statusKey, source.join(","), provider.join(","), compliance, category, subscription.join(","), rule, reason, sorted.sort.key, sorted.sort.dir],
   );
-  const STATUS_OPTS = [{ value: "open", label: "Open" }, { value: "resolved", label: "Fixed" }, { value: "suppressed", label: "Snoozed" }, { value: "all", label: "All" }];
-  const clearAll = () => {
-    setSeverity("");
-    setStatus("open");
-    setSource("");
-    setProvider("");
-    setCompliance("");
-    setCategory("");
-    setSubscription("");
-    setRule("");
-    setReason("");
-  };
+  const clearAll = () => setParams(new URLSearchParams(), { replace: true });
+  const subName = (id: string) => facets?.subscriptions.find((x) => x.id === id)?.name ?? id;
+  const sourceOptions = [...(platformAdmin ? [{ value: "simulated", label: "Demo data" }] : []), { value: "azure", label: "Azure" }, { value: "aws", label: "AWS" }, { value: "gcp", label: "Google Cloud" }];
+  const providerOptions = ["azure", "aws", "gcp"].map((p) => ({ value: p, label: PROVIDER_LABEL[p] }));
+  // Cloud only matters when more than one cloud is connected (or a link already filters on it).
+  const showCloud = (facets?.providers.length ?? 0) > 1 || provider.length > 0;
+  const isDefaultStatus = statusKey === "open";
   const chips: FilterChip[] = [
-    severity && { label: "Severity", value: severity, onRemove: () => setSeverity("") },
-    status !== "open" && { label: "Status", value: STATUS_OPTS.find((o) => o.value === status)?.label ?? status, onRemove: () => setStatus("open") },
-    reason && { label: "Reason", value: "Resource removed", onRemove: () => setReason("") },
-    provider && { label: "Cloud", value: PROVIDER_LABEL[provider] ?? provider, onRemove: () => setProvider("") },
-    source && { label: "Source", value: source, onRemove: () => setSource("") },
-    compliance && { label: "Framework", value: compliance, onRemove: () => setCompliance("") },
-    category && { label: "Category", value: category, onRemove: () => setCategory("") },
-    subscription && { label: "Account", value: subscription, onRemove: () => setSubscription("") },
-    rule && { label: "Rule", value: rule, onRemove: () => setRule("") },
-  ].filter((c): c is FilterChip => !!c);
+    ...multiChips({ label: "Severity", values: severity, options: SEVERITY_OPTIONS, labelOf: (v) => v, onChange: setSeverity }),
+    ...(isDefaultStatus ? [] : multiChips({ label: "Status", values: status, options: STATUS_OPTIONS, labelOf: (v) => STATUS_OPTIONS.find((o) => o.value === v)?.label ?? v, onChange: setStatus })),
+    ...(reason ? [{ label: "Reason", value: "Resource removed", onRemove: () => setReason("") }] : []),
+    ...multiChips({ label: "Cloud", values: provider, options: providerOptions, labelOf: (v) => PROVIDER_LABEL[v] ?? v, onChange: setProvider }),
+    ...multiChips({ label: "Source", values: source, options: sourceOptions, labelOf: (v) => sourceOptions.find((o) => o.value === v)?.label ?? v, onChange: setSource }),
+    ...(compliance ? [{ label: "Framework", value: compliance, onRemove: () => setCompliance("") }] : []),
+    ...(category ? [{ label: "Category", value: category, onRemove: () => setCategory("") }] : []),
+    ...multiChips({ label: "Account", values: subscription, options: (facets?.subscriptions ?? []).map((x) => ({ value: x.id })), labelOf: subName, onChange: setSubscription }),
+    ...(rule ? [{ label: "Rule", value: rule, onRemove: () => setRule("") }] : []),
+  ];
   const filtered = chips.some((c) => c.label !== "Status");
 
   async function setFindingStatus(f: Finding, s: Finding["status"]) {
@@ -106,9 +111,10 @@ export default function Findings() {
       />
       <ErrorNote error={actionError} />
       <Card>
+        <FromDashboardBanner count={data?.length} noun="issues" />
         <FilterBar
           count={data ? `${data.length} ${data.length === 1 ? "issue" : "issues"}` : undefined}
-          moreActive={[reason, provider, source].filter(Boolean).length}
+          moreActive={[reason, showCloud ? provider.length : 0, source.length].filter(Boolean).length}
           more={
             <>
               <FilterSelect
@@ -116,17 +122,17 @@ export default function Findings() {
                 value={reason}
                 onChange={(v) => {
                   setReason(v);
-                  if (v && status === "open") setStatus("resolved");
+                  if (v && isDefaultStatus) setStatus(["resolved"]);
                 }}
                 options={[{ value: "", label: "Any" }, { value: "removed", label: "Resource removed" }]}
               />
-              <FilterSelect label="Cloud" value={provider} onChange={setProvider} options={[{ value: "", label: "All" }, ...["azure", "aws", "gcp"].map((p) => ({ value: p, label: PROVIDER_LABEL[p] }))]} />
-              <FilterSelect label="Source" value={source} onChange={setSource} options={[{ value: "", label: "All" }, ...(platformAdmin ? [{ value: "simulated", label: "Demo data" }] : []), { value: "azure", label: "Azure" }, { value: "aws", label: "AWS" }, { value: "gcp", label: "Google Cloud" }]} />
+              {showCloud && <FilterMulti label="Cloud" values={provider} onChange={setProvider} options={providerOptions} />}
+              <FilterMulti label="Source" values={source} onChange={setSource} options={sourceOptions} />
             </>
           }
         >
-          <Segments label="Status" value={status} onChange={setStatus} options={STATUS_OPTS} />
-          <FilterSelect label="Severity" value={severity} onChange={setSeverity} options={["", "critical", "high", "medium", "low"]} />
+          <FilterMulti label="Status" values={status} onChange={setStatus} options={STATUS_OPTIONS} />
+          <FilterMulti label="Severity" values={severity} onChange={setSeverity} options={SEVERITY_OPTIONS} />
           <FilterSearch value={compliance} onChange={setCompliance} placeholder="Framework, e.g. CIS AWS 2.1" label="Filter by compliance framework" />
         </FilterBar>
         <FilterChips chips={chips} onClearAll={clearAll} />
@@ -152,8 +158,8 @@ export default function Findings() {
             error={data ? null : error}
             onRetry={reload}
             empty={
-              <Empty icon={ShieldCheck} title={status === "open" && !severity && !provider && !source && !compliance && !category && !subscription && !rule && !reason ? "No open findings" : "No findings match these filters"}>
-                {status === "open" ? "Nothing to fix here right now. Run a scan under Settings > Connections to re-check." : "Try another status or clear a filter."}
+              <Empty icon={ShieldCheck} title={!filtered && isDefaultStatus ? "No open findings" : "No findings match these filters"}>
+                {isDefaultStatus ? "Nothing to fix here right now. Run a scan under Settings > Connections to re-check." : "Try another status or clear a filter."}
               </Empty>
             }
           >

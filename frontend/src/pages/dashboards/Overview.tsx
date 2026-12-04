@@ -122,7 +122,7 @@ function KpisWidget({ d, sub, has }: { d: DashOverview; sub?: string; has: Overv
       {has.cloud && (
         <>
           <KpiTile label="Internet-exposed assets" value={k.exposed_assets.value} to={href("/exposure", { subscription: sub })} hint="Show internet-exposed assets" delta={k.exposed_assets.delta} days={days}
-            segments={catSegments(k.exposed_assets.parts, (p) => href("/exposure", { type: p.types?.length === 1 ? p.types[0] : undefined, subscription: sub }))} />
+            segments={catSegments(k.exposed_assets.parts, (p) => href("/exposure", { type: p.types?.join(","), subscription: sub }))} />
           <KpiTile label="Attack paths" value={k.attack_paths.value} to={href("/attack-paths", { view: "confirmed" })} hint="Show confirmed attack paths" delta={k.attack_paths.delta} days={days} segments={sevSegments(k.attack_paths.parts, () => href("/attack-paths", { view: "confirmed" }))} />
         </>
       )}

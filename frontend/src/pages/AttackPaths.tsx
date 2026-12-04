@@ -5,12 +5,19 @@ import AssetDrawer from "../components/AssetDrawer";
 import {
   Card,
   ErrorNote,
-  PageHeader,
+  FilterBar,
+  FilterChips,
+  FilterMulti,
+  FromDashboardBanner,
+    PageHeader,
   SeverityBadge,
   Tag,
 } from "../components/ui";
 import { TYPE_LABEL } from "../lib/format";
+import { TYPE_FILTER_GROUPS } from "../lib/typeGroups";
+import { useUrlMulti } from "../lib/urlState";
 import { useApi } from "../lib/useApi";
+import { multiChips } from "../lib/multiFilter";
 
 const NODE_W = 168;
 const NODE_H = 46;
@@ -321,6 +328,9 @@ function StatusTag({ path }: { path: AttackPath }) {
   );
 }
 
+/** The type of the resource a path ends at. */
+const targetType = (p: AttackPath) => p.steps.find((s) => s.asset_id === p.target_id)?.type ?? p.steps[p.steps.length - 1]?.type ?? "";
+
 export default function AttackPaths() {
   const [params, setParams] = useSearchParams(); // deep link: /attack-paths?path=<id>&view=confirmed
   const view: View = params.get("view") === "confirmed" ? "confirmed" : "all";
@@ -331,15 +341,35 @@ export default function AttackPaths() {
   );
   const [selected, setSelected] = useState<string | null>(params.get("path"));
   const [asset, setAsset] = useState<string | null>(null);
+  // Severity and what the path ends at filter the paths already loaded (the top paths, not a paged list).
+  const [severity, setSeverity] = useUrlMulti("severity");
+  const [target, setTarget] = useUrlMulti("target");
+  const shown = useMemo(() => {
+    if (!data) return null;
+    const paths = data.paths.filter((p) => (severity.length === 0 || severity.includes(p.severity)) && (target.length === 0 || target.includes(targetType(p))));
+    if (paths.length === data.paths.length) return data;
+    const ids = new Set(paths.map((p) => p.id));
+    const edges = data.edges.filter((e) => e.paths.some((id) => ids.has(id)));
+    const used = new Set(edges.flatMap((e) => [e.source, e.target]));
+    return { ...data, paths, edges, nodes: data.nodes.filter((n) => used.has(n.id)) };
+  }, [data, severity, target]);
+  const targetOptions = useMemo(
+    () => [...new Set((data?.paths ?? []).map(targetType).filter(Boolean))].sort().map((t) => ({ value: t, label: TYPE_LABEL[t] ?? t })),
+    [data],
+  );
+  const severityOptions = useMemo(
+    () => ["critical", "high", "medium", "low"].filter((v) => (data?.paths ?? []).some((p) => p.severity === v)).map((value) => ({ value, label: value })),
+    [data],
+  );
   const current =
-    (selected && data?.paths.some((p) => p.id === selected)
+    (selected && shown?.paths.some((p) => p.id === selected)
       ? selected
       : null) ??
-    data?.paths[0]?.id ??
+    shown?.paths[0]?.id ??
     null;
-  const path = data?.paths.find((p) => p.id === current);
-  const nConfirmed = data?.paths.filter((p) => p.confirmed).length ?? 0;
-  const nExposure = (data?.paths.length ?? 0) - nConfirmed;
+  const path = shown?.paths.find((p) => p.id === current);
+  const nConfirmed = shown?.paths.filter((p) => p.confirmed).length ?? 0;
+  const nExposure = (shown?.paths.length ?? 0) - nConfirmed;
 
   const setView = (v: View) => {
     const next = new URLSearchParams(params);
@@ -380,10 +410,31 @@ export default function AttackPaths() {
         actions={toggle}
       />
       <ErrorNote error={error} />
+      {data && data.paths.length > 0 && (
+        <>
+          <FromDashboardBanner count={shown?.paths.length} noun="attack paths" />
+          <FilterBar count={shown ? `${shown.paths.length} of ${data.paths.length} paths` : undefined}>
+            <FilterMulti label="Severity" values={severity} onChange={setSeverity} options={severityOptions} />
+            <FilterMulti label="Ends at" values={target} onChange={setTarget} options={targetOptions} groups={TYPE_FILTER_GROUPS} />
+          </FilterBar>
+          <FilterChips
+            chips={[
+              ...multiChips({ label: "Severity", values: severity, options: severityOptions, labelOf: (v) => v, onChange: setSeverity }),
+              ...multiChips({ label: "Ends at", values: target, options: targetOptions, labelOf: (v) => TYPE_LABEL[v] ?? v, groups: TYPE_FILTER_GROUPS, onChange: setTarget }),
+            ]}
+            onClearAll={() => {
+              const next = new URLSearchParams(params);
+              for (const k of ["severity", "target", "from", "fromLabel"]) next.delete(k);
+              setParams(next, { replace: true });
+            }}
+          />
+        </>
+      )}
       {data && data.paths.length === 0 && (
         <EmptyState view={view} onShowAll={() => setView("all")} />
       )}
-      {data && data.paths.length > 0 && (
+      {shown && shown.paths.length === 0 && data && data.paths.length > 0 && <p className="mb-3 text-sm text-ink-3">No attack paths match these filters.</p>}
+      {shown && shown.paths.length > 0 && (
         <>
           <Card
             title="Risk graph (top paths)"
@@ -395,17 +446,17 @@ export default function AttackPaths() {
             }
           >
             <Graph
-              nodes={data.nodes}
-              edges={data.edges}
-              paths={data.paths}
+              nodes={shown.nodes}
+              edges={shown.edges}
+              paths={shown.paths}
               selected={current}
               onNode={setAsset}
             />
           </Card>
           <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
-            <Card title={`Top paths (${data.paths.length})`}>
+            <Card title={`Top paths (${shown.paths.length})`}>
               <ul className="divide-y divide-line/60">
-                {data.paths.map((p) => (
+                {shown.paths.map((p) => (
                   <li
                     key={p.id}
                     className={`cursor-pointer px-2 py-2 hover:bg-surface-2 ${p.id === current ? "bg-surface-2" : ""}`}

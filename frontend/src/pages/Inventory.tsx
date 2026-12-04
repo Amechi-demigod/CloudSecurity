@@ -1,29 +1,36 @@
 import { SearchX } from "lucide-react";
 import { useAuth } from "../auth/context";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { api, qs } from "../api";
 import AssetDrawer from "../components/AssetDrawer";
 import { ExportMenu } from "../components/ExportMenu";
-import { Card, Empty, FilterBar, FilterChips, FilterSearch, FilterSelect, NameCell, NumCell, None, PageHeader, Pill, PillRow, RiskBar, Segments, Table, TextCell, type FilterChip } from "../components/ui";
+import { Card, Empty, FilterBar, FilterChips, FilterMulti, FilterSearch, FromDashboardBanner, NameCell, NumCell, None, PageHeader, Pill, PillRow, RiskBar, Segments, Table, TextCell, type FilterChip } from "../components/ui";
 import { PROVIDER_LABEL, TYPE_LABEL, fmtAgo, fmtTime } from "../lib/format";
+import { TYPE_FILTER_GROUPS } from "../lib/typeGroups";
+import { useUrlMulti } from "../lib/urlState";
 import { useApi } from "../lib/useApi";
 import { useSort } from "../lib/useSort";
 import { useUrlState } from "../lib/useUrlState";
 import { PAGE_INFO } from "../lib/pageInfo";
+import { multiChips } from "../lib/multiFilter";
 
 export default function Inventory() {
   const { platformAdmin } = useAuth();
   // Filters live in the URL (?type=, ?provider=, ?exposed=yes ...) so the dashboard can link to them.
-  const [type, setType] = useUrlState("type");
-  const [provider, setProvider] = useUrlState("provider");
-  const [sub, setSub] = useUrlState("subscription");
+  const [type, setType] = useUrlMulti("type");
+  const [provider, setProvider] = useUrlMulti("provider");
+  const [sub, setSub] = useUrlMulti("subscription");
   const [exposed, setExposed] = useUrlState("exposed");
-  const [source, setSource] = useUrlState("source");
+  const [privileged, setPrivileged] = useUrlState("privileged"); // ?privileged=yes (dashboard: privileged identities)
+  const [source, setSource] = useUrlMulti("source");
+  const [region, setRegion] = useUrlMulti("region");
+  const [tag, setTag] = useUrlMulti("tag");
   // Active (default) or Removed: cloud resources that no longer exist, kept for a while as history.
   const [tab, setTab] = useUrlState("tab");
   const removed = tab === "removed";
   const [q, setQ] = useUrlState("q");
   // ?asset=<id> opens the drawer (links from device pages: "Cloud VM -> resource").
+  const [, setParams] = useSearchParams();
   const [selectedId, setSelectedId] = useUrlState("asset");
   const selected = selectedId || null;
   const setSelected = (id: string | null) => setSelectedId(id ?? "");
@@ -32,15 +39,18 @@ export default function Inventory() {
   const { data, error, loading } = useApi(
     () =>
       api.assets({
-        type: type || undefined,
-        provider: provider || undefined,
-        subscription_id: sub || undefined,
-        source: source || undefined,
+        type: type.join(",") || undefined,
+        provider: provider.join(",") || undefined,
+        subscription_id: sub.join(",") || undefined,
+        source: source.join(",") || undefined,
+        region: region.join(",") || undefined,
+        tag: tag.join(",") || undefined,
+        privileged: privileged ? true : undefined,
         internet_exposed: exposed === "" ? undefined : exposed === "yes",
         q: q || undefined,
         removed: removed || undefined,
       }),
-    [type, provider, sub, exposed, source, q, removed],
+    [type.join(","), provider.join(","), sub.join(","), exposed, privileged, source.join(","), region.join(","), tag.join(","), q, removed],
   );
   const sorted = useSort(
     data,
@@ -60,22 +70,25 @@ export default function Inventory() {
     { findings: "desc", vulns: "desc", risk: "desc", alerts: "desc", last_seen: "desc", removed_at: "desc" },
   );
   const clearAll = () => {
-    setQ("");
-    setType("");
-    setProvider("");
-    setSub("");
-    setExposed("");
-    setSource("");
+    setParams(new URLSearchParams(tab ? { tab } : {}), { replace: true });
   };
   const subName = (id: string) => facets?.subscriptions.find((x) => x.id === id)?.name ?? id;
+  const typeOptions = (facets?.types ?? []).map((t) => ({ value: t, label: TYPE_LABEL[t] ?? t }));
+  const subs = (facets?.subscriptions ?? []).filter((x) => provider.length === 0 || provider.includes(x.provider));
+  const subOptions = subs.map((x) => ({ value: x.id, label: provider.length === 1 ? x.name : `${PROVIDER_LABEL[x.provider] ?? x.provider}: ${x.name}` }));
+  // Cloud only matters when more than one cloud is connected (or a link already filters on it).
+  const showCloud = (facets?.providers.length ?? 0) > 1 || provider.length > 0;
   const chips: FilterChip[] = [
-    q && { label: "Search", value: q, onRemove: () => setQ("") },
-    type && { label: "Type", value: TYPE_LABEL[type] ?? type, onRemove: () => setType("") },
-    provider && { label: "Cloud", value: PROVIDER_LABEL[provider] ?? provider, onRemove: () => { setProvider(""); setSub(""); } },
-    sub && { label: "Account", value: subName(sub), onRemove: () => setSub("") },
-    exposed && { label: "Exposure", value: exposed === "yes" ? "On the internet" : "Internal", onRemove: () => setExposed("") },
-    source && { label: "Source", value: source, onRemove: () => setSource("") },
-  ].filter((c): c is FilterChip => !!c);
+    ...(q ? [{ label: "Search", value: q, onRemove: () => setQ("") }] : []),
+    ...multiChips({ label: "Type", values: type, options: typeOptions, labelOf: (v) => TYPE_LABEL[v] ?? v, groups: TYPE_FILTER_GROUPS, onChange: setType }),
+    ...multiChips({ label: "Cloud", values: provider, options: (facets?.providers ?? []).map((value) => ({ value })), labelOf: (v) => PROVIDER_LABEL[v] ?? v, onChange: (v) => { setProvider(v); setSub([]); } }),
+    ...multiChips({ label: "Account", values: sub, options: subOptions, labelOf: subName, onChange: setSub }),
+    ...(privileged ? [{ label: "Identities", value: "Privileged only", onRemove: () => setPrivileged("") }] : []),
+    ...(exposed ? [{ label: "Exposure", value: exposed === "yes" ? "On the internet" : "Internal", onRemove: () => setExposed("") }] : []),
+    ...multiChips({ label: "Source", values: source, options: (facets?.sources ?? []).map((value) => ({ value })), labelOf: (v) => v, onChange: setSource }),
+    ...multiChips({ label: "Region", values: region, options: (facets?.regions ?? []).map((value) => ({ value })), labelOf: (v) => v, onChange: setRegion }),
+    ...multiChips({ label: "Tag", values: tag, options: (facets?.tags ?? []).map((value) => ({ value })), labelOf: (v) => v, onChange: setTag }),
+  ];
   const filtered = chips.length > 0;
   const retentionDays = facets?.counts.retention_days ?? 60;
   const deletedOn = (iso: string) => new Date(Date.parse(iso) + retentionDays * 86400000).toLocaleDateString();
@@ -91,7 +104,7 @@ export default function Inventory() {
             <ExportMenu
               noun="cloud resources"
               count={data?.length}
-              buildUrl={(format) => `/api/assets/export${qs({ type, provider, subscription_id: sub, source, internet_exposed: exposed === "" ? undefined : exposed === "yes", q, removed: removed || undefined, format })}`}
+              buildUrl={(format) => `/api/assets/export${qs({ type: type.join(","), provider: provider.join(","), subscription_id: sub.join(","), source: source.join(","), region: region.join(","), tag: tag.join(","), privileged: privileged ? "true" : undefined, internet_exposed: exposed === "" ? undefined : exposed === "yes", q, removed: removed || undefined, format })}`}
             />
             <Link to="/exposure" className="rounded border border-line bg-surface-2 px-3 py-1.5 text-sm font-medium text-ink hover:bg-line">On the internet</Link>
           </>
@@ -110,39 +123,32 @@ export default function Inventory() {
         </p>
       )}
       <Card>
+        <FromDashboardBanner count={data?.length} />
         <FilterBar
           count={data ? `${data.length.toLocaleString()} ${removed ? "removed" : "resources"}` : undefined}
-          moreActive={[source, exposed === "no" ? exposed : ""].filter(Boolean).length}
+          moreActive={[exposed, source.length, region.length, tag.length, showCloud ? provider.length : 0].filter(Boolean).length}
           more={
             <>
-              <FilterSelect label="Source" value={source} onChange={setSource} options={["", ...(facets?.sources ?? [])]} />
-              <FilterSelect label="Cloud" value={provider} onChange={(v) => { setProvider(v); setSub(""); }} options={[{ value: "", label: "All" }, ...(facets?.providers ?? []).map((p) => ({ value: p, label: PROVIDER_LABEL[p] ?? p }))]} />
+              {showCloud && <FilterMulti label="Cloud" values={provider} onChange={(v) => { setProvider(v); setSub([]); }} options={(facets?.providers ?? []).map((p) => ({ value: p, label: PROVIDER_LABEL[p] ?? p }))} />}
+              <FilterMulti label="Source" values={source} onChange={setSource} options={(facets?.sources ?? []).map((value) => ({ value, label: value }))} />
+              <FilterMulti label="Region" values={region} onChange={setRegion} options={(facets?.regions ?? []).map((value) => ({ value, label: value }))} />
+              {(facets?.tags.length ?? 0) > 0 && <FilterMulti label="Tag" values={tag} onChange={setTag} options={(facets?.tags ?? []).map((value) => ({ value, label: value }))} />}
+              <Segments
+                label="Internet exposure"
+                value={exposed}
+                onChange={setExposed}
+                options={[
+                  { value: "", label: "All" },
+                  { value: "yes", label: "On the internet" },
+                  { value: "no", label: "Internal" },
+                ]}
+              />
             </>
           }
         >
           <FilterSearch value={q} onChange={setQ} placeholder="Name or ID" label="Search resources" />
-          <FilterSelect label="Type" value={type} onChange={setType} options={[{ value: "", label: "All" }, ...(facets?.types ?? []).map((t) => ({ value: t, label: TYPE_LABEL[t] ?? t }))]} />
-          <FilterSelect
-            label="Account"
-            value={sub}
-            onChange={setSub}
-            options={[
-              { value: "", label: "All" },
-              ...(facets?.subscriptions ?? [])
-                .filter((x) => !provider || x.provider === provider)
-                .map((x) => ({ value: x.id, label: provider ? x.name : `${PROVIDER_LABEL[x.provider] ?? x.provider}: ${x.name}` })),
-            ]}
-          />
-          <Segments
-            label="Exposure"
-            value={exposed}
-            onChange={setExposed}
-            options={[
-              { value: "", label: "All" },
-              { value: "yes", label: "On the internet" },
-              { value: "no", label: "Internal" },
-            ]}
-          />
+          <FilterMulti label="Type" values={type} onChange={setType} options={typeOptions} groups={TYPE_FILTER_GROUPS} />
+          <FilterMulti label="Account" values={sub} onChange={setSub} options={subOptions} />
         </FilterBar>
         <FilterChips chips={chips} onClearAll={clearAll} />
           <Table

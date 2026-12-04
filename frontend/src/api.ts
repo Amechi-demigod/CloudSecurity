@@ -1238,6 +1238,8 @@ export interface DashPart {
   count: number;
   types?: string[];
   port?: number;
+  /** Every port of the part (WinRM is 5985 and 5986). */
+  ports?: number[];
 }
 /** `delta` is today minus the value one period ago; null when there is no history to compare with. */
 export interface DashKpi<P = SevCounts> {
@@ -1559,6 +1561,8 @@ export const api = {
       providers: string[];
       regions: string[];
       sources: string[];
+      /** "key=value" tags in use, most used first. */
+      tags: string[];
       subscriptions: { id: string; name: string; provider: string }[];
       counts: { active: number; removed: number; retention_days: number };
     }>(
@@ -1618,7 +1622,7 @@ export const api = {
       edges: { source: string; target: string; type: string; paths: string[] }[];
       paths: AttackPath[];
     }>(`/api/attack-paths/graph${qs({ limit, confirmed_only: confirmedOnly ? "true" : undefined })}`),
-  exposure: (f: { provider?: string; subscription?: string; type?: string; port?: string; level?: string } = {}) =>
+  exposure: (f: { provider?: string; subscription?: string; type?: string; port?: string; level?: string; controls?: string; sensitive?: string; attack_path?: string; has_issues?: string } = {}) =>
     request<{
       items: ExposureItem[];
       facets: { providers: string[]; subscriptions: string[]; types: string[]; ports: string[] };
