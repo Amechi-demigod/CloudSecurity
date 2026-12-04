@@ -9,6 +9,7 @@ The EOL table is bundled (engine/eol.py, endoflife.date): no network call.
 """
 from __future__ import annotations
 
+import re
 from datetime import datetime
 
 from sqlalchemy import select
@@ -60,7 +61,7 @@ def sync_eol_vulnerabilities(db: Session, assets: list[Asset], now: datetime) ->
                 v = Vulnerability(id=new_id(), asset_id=a.id, source=SOURCE, match_key=key, first_seen=now)
                 db.add(v)
             v.status, v.resolved_at = "open", None
-            v.cve_id = f"EOL-{i['stack'].upper()}-{i['version']}"[:32]
+            v.cve_id = re.sub(r"[^A-Za-z0-9._:-]", "", f"EOL-{i['stack'].upper()}-{i['version']}")[:32]
             v.package, v.version, v.fixed_version = eol.STACK_LABEL.get(i["stack"], i["stack"]), i["version"], None
             v.title = f"{i['label']} is end-of-life since {i['eol_date']}"
             v.cvss, v.severity = EOL_CVSS, cvss_severity(EOL_CVSS)

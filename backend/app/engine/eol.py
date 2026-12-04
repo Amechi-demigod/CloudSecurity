@@ -88,6 +88,14 @@ def eol_check(stack: str, version: str | None, today: date | None = None) -> dic
     return {"runtime": label, "eol_date": d, "source": "endoflife.date"}
 
 
+def clean_version(raw: Any) -> str:
+    """Runtime version without range operators / decorations: "~16" -> "16", "^18" -> "18",
+    "v14" -> "14", "20-lts" or "20 LTS" -> "20". Only [A-Za-z0-9._-] is kept."""
+    v = re.sub(r"[\s-]*lts\b.*$", "", str(raw or "").strip(), flags=re.I)
+    v = re.sub(r"^[\s~^=<>v]+", "", v, flags=re.I)
+    return re.sub(r"[^A-Za-z0-9._-]", "", v).strip("-._")
+
+
 def app_runtimes(cfg: dict[str, Any]) -> list[tuple[str, str]]:
     """(stack, version) pairs from App Service site config fields (Linux and Windows)."""
     out: list[tuple[str, str]] = []
@@ -102,10 +110,10 @@ def app_runtimes(cfg: dict[str, Any]) -> list[tuple[str, str]]:
                 elif m and stack != "java":
                     out.append(("java", m.group(1)))
             elif stack in _ALIASES:
-                out.append((_ALIASES[stack], ver.split("-")[0].strip()))
+                out.append((_ALIASES[stack], clean_version(ver.split("-")[0])))
     for field_, stack in (("php_version", "php"), ("python_version", "python"), ("node_version", "node"),
                           ("power_shell_version", "powershell"), ("java_version", "java")):
-        v = str(cfg.get(field_) or "").strip()
+        v = clean_version(cfg.get(field_))
         if v and v.lower() not in {"off", "none"}:
             out.append((stack, v))
     net = str(cfg.get("net_framework_version") or "").strip().lower()
