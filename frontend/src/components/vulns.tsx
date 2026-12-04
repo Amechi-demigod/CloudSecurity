@@ -14,7 +14,7 @@ const SEV_TONE: Record<string, PillTone> = { critical: "critical", high: "high",
 /** A compact flag: icon + one short word, with the full meaning as tooltip and accessible name. */
 function Flag({ icon: Icon, label, meaning, tone, title }: { icon: LucideIcon; label: string; meaning: string; tone?: PillTone; title?: string }) {
   return (
-    <Pill tone={tone} title={title ?? meaning} ariaLabel={meaning}>
+    <Pill plain tone={tone} title={title ?? meaning} ariaLabel={meaning}>
       <Icon aria-hidden className="h-3 w-3 shrink-0" />
       {label}
     </Pill>
@@ -84,13 +84,13 @@ export function VulnTable({
   const sorted = serverSort ? { ...serverSort, rows } : local;
   const head = [
     { label: "CVE", sort: "cve", w: 160 },
-    { label: "Priority", sort: "priority", w: 90 },
+    { label: "Priority", sort: "priority", w: 80 },
     { label: "Software", sort: "software", w: 140 },
-    { label: "Confidence", key: "confidence", w: 160 },
-    ...(showTarget ? [{ label: "Affected", sort: "affected", w: 120 }] : []),
-    { label: "Flags", key: "flags", w: 170 },
-    { label: "Risk", sort: "risk", w: 130 },
-    { label: "Fix", sort: "fixed", w: 120 },
+    { label: "Confidence", key: "confidence", w: 140 },
+    ...(showTarget ? [{ label: "Affected", sort: "affected", w: 130 }] : []),
+    { label: "Flags", key: "flags", w: 250 },
+    { label: "Risk", sort: "risk", w: 110 },
+    { label: "Fix", sort: "fixed", w: 100 },
   ];
   return (
     <Table tableId="vulns-3" head={head} sort={sorted.sort} onSort={sorted.onSort} noun="vulnerabilities" pageSize={50} rowCount={rows.length}>
@@ -126,7 +126,7 @@ export function VulnTable({
             <td className="px-3 py-2">
               {v.device_id ? (
                 <div className="min-w-0">
-                  <Link className="block truncate font-semibold text-ink hover:text-accent hover:underline" to={`/devices/${encodeURIComponent(v.device_id)}`}>
+                  <Link className="block truncate font-semibold text-ink hover:text-accent hover:underline" to={`/devices/${encodeURIComponent(v.device_id)}`} title={v.device_name ?? v.device_id}>
                     {v.device_name ?? v.device_id}
                   </Link>
                   <span className="block text-xs text-ink-3">Computer</span>

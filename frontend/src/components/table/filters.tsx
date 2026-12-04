@@ -18,8 +18,8 @@ const PILL_ICON: Record<PillTone, string> = { neutral: "", critical: "!", high: 
  * One-word status pill: 22px high, never wraps, an icon when the colour carries meaning (never colour alone).
  * Use it for state only ("Internet", "Sensitive", "New", "Not registered").
  */
-export function Pill({ tone = "neutral", children, title, ariaLabel }: { tone?: PillTone; children: ReactNode; title?: string; ariaLabel?: string }) {
-  const icon = PILL_ICON[tone];
+export function Pill({ tone = "neutral", children, title, ariaLabel, plain }: { tone?: PillTone; children: ReactNode; title?: string; ariaLabel?: string; plain?: boolean }) {
+  const icon = plain ? undefined : PILL_ICON[tone];
   return (
     <span title={title} role={ariaLabel ? "img" : undefined} aria-label={ariaLabel} className={`inline-flex h-[22px] items-center gap-1 whitespace-nowrap rounded-full border px-2 text-xs font-medium ${PILL_TONE[tone]}`}>
       {icon && (
