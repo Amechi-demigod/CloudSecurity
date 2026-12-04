@@ -47,7 +47,7 @@ function AreaMap({ lat, lon, radiusKm, tileUrl }: { lat: number; lon: number; ra
   return (
     <div className="relative overflow-hidden rounded-lg border border-line">
       <div ref={el} className="h-72 w-full" role="img" aria-label="Map of the approximate area" />
-      <div className="pointer-events-none absolute left-2 top-2 z-[500] rounded bg-surface/90 px-2 py-1 text-xs text-ink-2 shadow">
+      <div className="pointer-events-none absolute left-12 top-2 z-[500] rounded bg-surface-1/90 px-2 py-1 text-xs text-ink-2 shadow">
         Approximate area (city level), from the device&apos;s internet address
       </div>
     </div>

@@ -172,7 +172,7 @@ export function FilterMulti({ label, values, onChange, options, groups, searchAf
               close();
             }
           }}
-          className="absolute left-0 top-9 z-30 w-72 rounded-lg border border-line bg-surface shadow-lg"
+          className="absolute left-0 top-9 z-30 w-72 rounded-lg border border-line bg-surface-1 shadow-lg"
         >
           {all.length > searchAfter && (
             <div className="border-b border-line p-2">
