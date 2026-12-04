@@ -6,7 +6,7 @@ import AssetDrawer from "../components/AssetDrawer";
 import { ConfidenceInfo } from "../components/confidence";
 import { HandleFindingDialog } from "../components/HandleFindingDialog";
 import { Button, Card, Empty, ErrorNote, FilterBar, FilterChips, FilterSearch, FilterSelect, NameCell, NumCell, None, PageHeader, Pill, PillRow, RiskBar, Stat, Table, TextCell, type FilterChip, type PillTone } from "../components/ui";
-import { FeedStatus, VulnTable } from "../components/vulns";
+import { CvssNote, FeedStatus, VulnTable } from "../components/vulns";
 import { riskOverridesApi } from "../externalApi";
 import { useApi } from "../lib/useApi";
 import { useSort, useSortState } from "../lib/useSort";
@@ -273,7 +273,6 @@ export default function Vulnerabilities() {
                 { label: "Severity", sort: "severity", w: 150 },
                 { label: "Software", sort: "software", w: 200 },
                 { label: "Affected", sort: "affected", w: 100, align: "right" },
-                { label: "Score", sort: "cvss", w: 90, align: "right" },
                 { label: "Fixed in", sort: "fixed", w: 140 },
                 { label: "Risk", sort: "risk", w: 130 },
               ]}
@@ -304,11 +303,11 @@ export default function Vulnerabilities() {
                   <td className="px-3 py-2">
                     <NumCell value={g.device_count + g.asset_count} title={[g.devices.join(", "), g.assets.join(", ")].filter(Boolean).join(" · ") || undefined} />
                   </td>
-                  <td className="px-3 py-2">
-                    <NumCell value={g.cvss.toFixed(1)} title={g.epss != null ? `${(g.epss * 100).toFixed(0)}% chance of being exploited in the next 30 days` : undefined} />
-                  </td>
                   <td className="px-3 py-2">{g.fixed_versions.length ? <TextCell mono>{g.fixed_versions.slice(-2).join(", ")}</TextCell> : <None />}</td>
-                  <td className="px-3 py-2"><RiskBar value={g.max_risk} /></td>
+                  <td className="px-3 py-2">
+                    <RiskBar value={g.max_risk} />
+                    <CvssNote cvss={g.cvss} title={g.epss != null ? `${(g.epss * 100).toFixed(0)}% chance of being exploited in the next 30 days` : undefined} />
+                  </td>
                 </tr>
               ))}
             </Table>

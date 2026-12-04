@@ -1,36 +1,52 @@
 import { Link } from "react-router-dom";
+import { Activity, Bug, Database, Flame, Globe, Moon, type LucideIcon } from "lucide-react";
 import { statusLabel } from "../lib/labels";
 import type { Vulnerability, VulnStatus } from "../api";
 import { fmtAgo, fmtTime, TYPE_LABEL } from "../lib/format";
 import { SEV_RANK, useSort, type SortState } from "../lib/useSort";
 import { SOURCE_LABEL } from "../lib/vulns";
 import { ConfidenceCell } from "./confidence";
-import { Card, NameCell, NumCell, None, Pill, PillRow, RiskBar, Table, TextCell, type PillTone } from "./ui";
+import { Card, NameCell, None, Pill, PillRow, RiskBar, Table, TextCell, type PillTone } from "./ui";
 
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 const SEV_TONE: Record<string, PillTone> = { critical: "critical", high: "high", medium: "medium", low: "neutral" };
 
-/** One-word flags: In use, Internet, Data, Exploited. */
-function RuntimeContext({ v }: { v: Vulnerability }) {
-  const exploited = v.kev ? (
-    <Pill tone="critical" title="CISA KEV: on the list of flaws known to be exploited">
-      Exploited
-    </Pill>
-  ) : null;
-  if (v.device_id) return <PillRow>{exploited}</PillRow>;
+/** A compact flag: icon + one short word, with the full meaning as tooltip and accessible name. */
+function Flag({ icon: Icon, label, meaning, tone, title }: { icon: LucideIcon; label: string; meaning: string; tone?: PillTone; title?: string }) {
   return (
-    <PillRow>
+    <Pill tone={tone} title={title ?? meaning} ariaLabel={meaning}>
+      <Icon aria-hidden className="h-3 w-3 shrink-0" />
+      {label}
+    </Pill>
+  );
+}
+
+/** Flags: Exploited (or Exploit), In use / Dormant, Internet, Data. They wrap onto a second line instead of clipping. */
+function RuntimeContext({ v }: { v: Vulnerability }) {
+  const exploited = v.kev ? <Flag icon={Flame} tone="critical" label="Exploited" meaning="Being exploited by attackers (CISA KEV)" /> : null;
+  const wrap = "flex flex-wrap items-center gap-1";
+  if (v.device_id) return <div className={wrap}>{exploited}</div>;
+  const sensorSeen = v.in_use_source === "sensor" && v.in_use_last_seen ? `Software is running (seen by runtime sensor ${new Date(v.in_use_last_seen).toLocaleString()})` : undefined;
+  return (
+    <div className={wrap}>
       {v.in_use ? (
-        <Pill tone="high" title={v.in_use_source === "sensor" && v.in_use_last_seen ? `Seen by runtime sensor ${new Date(v.in_use_last_seen).toLocaleString()}` : "Software that is running"}>
-          In use
-        </Pill>
+        <Flag icon={Activity} tone="high" label="In use" meaning="Software is running" title={sensorSeen} />
       ) : (
-        <Pill title="Software that is not running (lower priority)">Dormant</Pill>
+        <Flag icon={Moon} label="Dormant" meaning="Installed but not running" />
       )}
-      {v.internet_exposed && <Pill tone="critical" title="On the internet">Internet</Pill>}
-      {v.sensitive_data_access && <Pill tone="high" title="Can reach sensitive data">Data</Pill>}
-      {exploited ?? (v.exploit_available && <Pill tone="medium" title="A public exploit exists">Exploit</Pill>)}
-    </PillRow>
+      {v.internet_exposed && <Flag icon={Globe} tone="critical" label="Internet" meaning="Reachable from the internet" />}
+      {v.sensitive_data_access && <Flag icon={Database} tone="high" label="Data" meaning="Holds or reaches sensitive data" />}
+      {exploited ?? (v.exploit_available && <Flag icon={Bug} tone="medium" label="Exploit" meaning="Public exploit code exists" />)}
+    </div>
+  );
+}
+
+/** "CVSS 7.5" under the risk bar ("CVSS –" when missing). */
+export function CvssNote({ cvss, title }: { cvss: number | null | undefined; title?: string }) {
+  return (
+    <div className="mt-0.5 text-[11px] leading-tight text-ink-3" title={title}>
+      CVSS {cvss == null ? "–" : cvss.toFixed(1)}
+    </div>
   );
 }
 
@@ -67,18 +83,17 @@ export function VulnTable({
   );
   const sorted = serverSort ? { ...serverSort, rows } : local;
   const head = [
-    { label: "CVE", sort: "cve", w: 190 },
-    { label: "Priority", sort: "priority", w: 100 },
-    { label: "Software", sort: "software", w: 160 },
-    { label: "Confidence", key: "confidence", w: 165 },
-    ...(showTarget ? [{ label: "Affected", sort: "affected", w: 140 }] : []),
-    { label: "Score", sort: "cvss", w: 60, align: "right" as const },
-    { label: "Flags", key: "flags", w: 150 },
-    { label: "Risk", sort: "risk", w: 100 },
-    { label: "Fix", sort: "fixed", w: 100 },
+    { label: "CVE", sort: "cve", w: 160 },
+    { label: "Priority", sort: "priority", w: 90 },
+    { label: "Software", sort: "software", w: 140 },
+    { label: "Confidence", key: "confidence", w: 160 },
+    ...(showTarget ? [{ label: "Affected", sort: "affected", w: 120 }] : []),
+    { label: "Flags", key: "flags", w: 170 },
+    { label: "Risk", sort: "risk", w: 130 },
+    { label: "Fix", sort: "fixed", w: 120 },
   ];
   return (
-    <Table tableId="vulns-2" head={head} sort={sorted.sort} onSort={sorted.onSort} noun="vulnerabilities" pageSize={50} rowCount={rows.length}>
+    <Table tableId="vulns-3" head={head} sort={sorted.sort} onSort={sorted.onSort} noun="vulnerabilities" pageSize={50} rowCount={rows.length}>
       {sorted.rows.map((v) => (
         <tr key={v.id} className={`hover:bg-surface-2 ${v.status === "resolved" ? "opacity-60" : ""}`}>
           <td className="px-3 py-2">
@@ -122,13 +137,11 @@ export function VulnTable({
             </td>
           )}
           <td className="px-3 py-2">
-            <NumCell value={v.cvss.toFixed(1)} title={`${v.original_severity ? `${v.original_severity} changed to ${v.severity}` : v.severity}${v.epss != null ? ` · ${(v.epss * 100).toFixed(0)}% chance of being exploited in the next 30 days` : ""}`} />
-          </td>
-          <td className="px-3 py-2">
             <RuntimeContext v={v} />
           </td>
           <td className="px-3 py-2">
             <RiskBar value={v.risk_score} />
+            <CvssNote cvss={v.cvss} title={`${v.original_severity ? `${v.original_severity} changed to ${v.severity}` : v.severity}${v.epss != null ? ` · ${(v.epss * 100).toFixed(0)}% chance of being exploited in the next 30 days` : ""}`} />
           </td>
           <td className="px-3 py-2">
             {v.fixed_version ? <TextCell mono>{v.fixed_version}</TextCell> : <None />}
