@@ -23,6 +23,9 @@ CITY = {
     "9.9.9.0/24": mm.city("Lyon", "Auvergne", "FR", "France", 45.76, 4.84, acc=10),
     "1.1.1.0/24": mm.city("Lyon", "Auvergne", "FR", "France", 45.76, 4.84, acc=10),
     "4.4.4.0/24": mm.city("Osaka", "Kansai", "JP", "Japan", 34.69, 135.5),
+    "41.75.1.0/24": mm.city("Lagos (Ikoyi)", "Lagos", "NG", "Nigeria", 6.45, 3.43),
+    "41.75.2.0/24": mm.city("Lagos (Victoria Island Annex)", "Lagos", "NG", "Nigeria", 6.43, 3.44),
+    "41.75.3.0/24": mm.city("Ibadan", "Oyo", "NG", "Nigeria", 7.38, 3.94),
 }
 ASN = {"8.8.8.0/24": mm.asn(64500, "Example Telecom"), "9.9.9.0/24": mm.asn(64501, "Other ISP")}
 SETTINGS = "/api/device-tracking/settings"
@@ -300,6 +303,17 @@ def test_locate_now_queues_recheck(admin, device):  # noqa: F811
     assert r.status_code == 202 and r.json()["status"] == "queued"
     cmds = admin.get(f"/api/devices/{did}/commands").json()
     assert cmds[0]["type"] == "recheck_posture" and cmds[0]["reason"] == "Locate now"
+
+
+def test_history_ignores_address_changes_within_the_same_area(admin, device, seen_ip):  # noqa: F811
+    agent, did = device
+    admin.put(SETTINGS, json={"enabled": True})
+    for ip in ["41.75.1.5", "41.75.2.5", "41.75.1.6", "41.75.2.6", "10.0.0.7", "41.75.1.7", "41.75.3.5"]:
+        checkin(agent, seen_ip, ip)
+    hist = admin.get(f"/api/devices/{did}/location").json()["history"]
+    kinds = [(e["kind"], e["city"]) for e in hist]
+    # Two Lagos districts swapping with the address are one place; Ibadan (about 110 km away) is a move.
+    assert kinds == [("away", "Ibadan"), ("private", None), ("away", "Lagos (Ikoyi)")]
 
 
 def test_history_days_parameter(admin, device, seen_ip):  # noqa: F811
