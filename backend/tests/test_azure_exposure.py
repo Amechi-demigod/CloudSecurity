@@ -383,12 +383,32 @@ def test_access_restriction_evaluation(rules, default, expected):
     ({"linux_fx_version": "TOMCAT|9.0-java11"}, []),
     ({"windows_fx_version": "DOCKER|nginx:latest"}, []),
     ({"php_version": "7.3", "python_version": "3.12"}, ["PHP 7.3"]),
-    ({"node_version": "~14"}, ["Node.js ~14"]),
+    ({"node_version": "~14"}, ["Node.js 14"]),
+    ({"node_version": "~16"}, ["Node.js 16"]),
+    ({"node_version": "^18"}, ["Node.js 18"]),
+    ({"node_version": "v14"}, ["Node.js 14"]),
+    ({"node_version": "20 LTS"}, ["Node.js 20"]),
 ])
 def test_eol_runtime_detection(cfg, expected):
     from datetime import date
 
     assert [h["runtime"] for h in eol.eol_runtimes(cfg, today=date(2026, 10, 23))] == expected
+
+
+def test_eol_clean_version_and_cve_id():
+    import re
+    from types import SimpleNamespace as NS
+
+    from app.services.eol_vulns import eol_items
+
+    assert eol.clean_version("~16") == "16" and eol.clean_version("^18") == "18"
+    assert eol.clean_version("v14") == "14" and eol.clean_version("16-lts") == "16"
+    assert eol.app_runtimes({"node_version": "~16"}) == [("node", "16")]
+    app = NS(type="function_app", properties={"runtime_config": {"node_version": "~16"}})
+    [item] = eol_items(app)
+    assert item["version"] == "16" and item["label"] == "Node.js 16"
+    pat = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{2,63}$")  # CveId path pattern in api/vuln_fixes.py
+    assert pat.match(re.sub(r"[^A-Za-z0-9._:-]", "", f"EOL-NODE-{item['version']}"))
 
 
 def test_eol_table_dates():

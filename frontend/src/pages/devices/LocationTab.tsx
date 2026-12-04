@@ -28,16 +28,18 @@ function AreaMap({ lat, lon, radiusKm, tileUrl }: { lat: number; lon: number; ra
   const el = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!el.current) return;
+    // The map needs a view before a layer can measure itself, so frame the area from plain lat/lon bounds.
+    const area = L.latLng(lat, lon).toBounds(radiusKm * 2000);
     const map = L.map(el.current, { zoomControl: true, attributionControl: true, scrollWheelZoom: false });
+    map.fitBounds(area, { padding: [20, 20] });
     L.tileLayer(tileUrl, {
       maxZoom: 18,
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors',
     }).addTo(map);
-    const circle = L.circle([lat, lon], {
+    L.circle([lat, lon], {
       radius: radiusKm * 1000, color: "#2563eb", weight: 2, dashArray: "6 6", fillColor: "#2563eb", fillOpacity: 0.12,
     }).addTo(map);
     L.circleMarker([lat, lon], { radius: 6, color: "#fff", weight: 2, fillColor: "#2563eb", fillOpacity: 1 }).addTo(map);
-    map.fitBounds(circle.getBounds(), { padding: [20, 20] });
     return () => {
       map.remove();
     };
