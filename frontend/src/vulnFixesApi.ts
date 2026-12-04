@@ -1,7 +1,7 @@
 // Typed client for vulnerability fix guidance: the CVE page, a device's fixes grouped by
 // remediation and the PDF exports (docs/VULNERABILITIES.md#fixes-and-guidance). Read-only:
 // nothing here changes a device.
-import { BASE, request } from "./api";
+import { ApiError, BASE, request } from "./api";
 
 export type FixSeverity = "critical" | "high" | "medium" | "low" | "info";
 
@@ -144,6 +144,9 @@ export interface CveDetail {
   affected: { open_devices: number; fleet_devices: number; fleet_label: string; assets: number; asset_names: string[]; network_devices: number; open_findings: number };
   first_seen: string | null;
   days_open: number | null;
+  /** Open matches by how sure they are, and one open row for "Handle this finding" (the CVE everywhere). */
+  confidence: { confirmed: number; banner: number; inferred: number };
+  handle_vulnerability_id: string | null;
   fix_due: { due_at: string; basis: string; overdue_days: number | null; days_left: number | null } | null;
   guidance: {
     windows: { table: WindowsFixRow[]; methods: FixMethod[]; msrc: boolean; degraded: boolean } | null;
@@ -173,8 +176,18 @@ export const FIX_TYPE_LABEL: Record<CveDetail["fix_type"], string> = {
   none: "No fix named yet",
 };
 
+/** Message of the error thrown when the issue ID is rejected (422) or unknown (404). */
+export const CVE_NOT_FOUND = "cve_not_found";
+
 export const vulnFixesApi = {
-  cve: (id: string) => request<CveDetail>(`/api/vulnerabilities/${encodeURIComponent(id)}`),
+  cve: async (id: string) => {
+    try {
+      return await request<CveDetail>(`/api/vulnerabilities/${encodeURIComponent(id)}`);
+    } catch (e) {
+      if (e instanceof ApiError && (e.status === 404 || e.status === 422)) throw new Error(CVE_NOT_FOUND, { cause: e });
+      throw e;
+    }
+  },
   deviceFixes: (id: string) => request<DeviceFixes>(`/api/devices/${encodeURIComponent(id)}/vulnerability-fixes`),
   cveReportUrl: (id: string) => `${BASE}/api/vulnerabilities/${encodeURIComponent(id)}/report.pdf`,
   deviceReportUrl: (id: string) => `${BASE}/api/devices/${encodeURIComponent(id)}/vulnerability-fixes/report.pdf`,

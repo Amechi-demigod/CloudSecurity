@@ -126,7 +126,14 @@ export interface Vulnerability {
   last_seen?: string | null;
   resolved_at?: string | null;
   evidence?: Record<string, unknown> | null;
+  /** How sure the match is: read from the device / cloud account, announced by a service, or matched on the name. */
+  confidence?: VulnConfidence;
+  /** The scanner's severity, when the team changed it ("High → Low"). */
+  original_severity?: Severity | null;
+  override_id?: string | null;
 }
+
+export type VulnConfidence = "confirmed" | "banner" | "inferred";
 
 export interface VulnByCve {
   cve_id: string;
@@ -1231,6 +1238,8 @@ export interface DashPart {
   count: number;
   types?: string[];
   port?: number;
+  /** Every port of the part (WinRM is 5985 and 5986). */
+  ports?: number[];
 }
 /** `delta` is today minus the value one period ago; null when there is no history to compare with. */
 export interface DashKpi<P = SevCounts> {
@@ -1552,6 +1561,8 @@ export const api = {
       providers: string[];
       regions: string[];
       sources: string[];
+      /** "key=value" tags in use, most used first. */
+      tags: string[];
       subscriptions: { id: string; name: string; provider: string }[];
       counts: { active: number; removed: number; retention_days: number };
     }>(
@@ -1590,6 +1601,9 @@ export const api = {
     request<VulnByCve[]>(`/api/vulnerabilities/by-cve${qs(f)}`),
   vulnBySoftware: (f: Record<string, string | boolean | undefined> = {}) =>
     request<VulnBySoftware[]>(`/api/vulnerabilities/by-software${qs(f)}`),
+  /** Counts of the current filter by confidence (the confidence filter itself is left out). */
+  vulnSummary: (f: Record<string, string | boolean | undefined> = {}) =>
+    request<{ total: number; by_confidence: Record<VulnConfidence, number> }>(`/api/vulnerabilities/summary${qs(f)}`),
   vulnStatus: () => request<VulnStatus>("/api/vulnerabilities/status"),
   /** Analyst: queue every device / asset for matching now. */
   vulnRematch: () => request<{ queued: number; worker_running: boolean }>("/api/vulnerabilities/rematch", { method: "POST" }),
@@ -1608,7 +1622,7 @@ export const api = {
       edges: { source: string; target: string; type: string; paths: string[] }[];
       paths: AttackPath[];
     }>(`/api/attack-paths/graph${qs({ limit, confirmed_only: confirmedOnly ? "true" : undefined })}`),
-  exposure: (f: { provider?: string; subscription?: string; type?: string; port?: string; level?: string } = {}) =>
+  exposure: (f: { provider?: string; subscription?: string; type?: string; port?: string; level?: string; controls?: string; sensitive?: string; attack_path?: string; has_issues?: string } = {}) =>
     request<{
       items: ExposureItem[];
       facets: { providers: string[]; subscriptions: string[]; types: string[]; ports: string[] };

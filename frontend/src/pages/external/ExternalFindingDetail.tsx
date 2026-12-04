@@ -1,10 +1,11 @@
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { useAuth } from "../../auth/context";
 import { CodeBlock, Tabs } from "../../components/FixTabs";
 import { NotAsvBanner, StatusTag } from "../../components/external";
 import { useFindingActions } from "../../components/ExternalFindingActions";
 import { Breadcrumbs, Button, Card, ErrorNote, PageHeader, SeverityBadge, Tag } from "../../components/ui";
 import { externalApi } from "../../externalApi";
+import { fmtDay } from "../../lib/dates";
 import { fmtTime } from "../../lib/format";
 import { useApi } from "../../lib/useApi";
 
@@ -37,7 +38,7 @@ export default function ExternalFindingDetail() {
       {note && <p role="status" className="text-sm text-ink-2">{note}</p>}
       <Card>
         <dl className="grid gap-x-6 gap-y-2 p-4 text-sm sm:grid-cols-2 lg:grid-cols-3">
-          <div><dt className="text-xs uppercase text-ink-3">Severity</dt><dd><SeverityBadge severity={f.severity} /></dd></div>
+          <div><dt className="text-xs uppercase text-ink-3">Severity</dt><dd><SeverityBadge severity={f.severity} />{f.original_severity && <span className="ml-2 text-xs text-ink-3">{f.original_severity[0].toUpperCase() + f.original_severity.slice(1)} → {f.severity[0].toUpperCase() + f.severity.slice(1)}</span>}</dd></div>
           <div><dt className="text-xs uppercase text-ink-3">CVSS 3.1</dt><dd>{f.cvss ? f.cvss.toFixed(1) : "-"} <code className="text-xs text-ink-3">{f.vector}</code></dd></div>
           <div><dt className="text-xs uppercase text-ink-3">CWE</dt><dd>{f.cwe ?? "-"}</dd></div>
           <div><dt className="text-xs uppercase text-ink-3">Affected</dt><dd className="font-mono text-xs">{f.host}{f.ip && f.ip !== f.host ? ` (${f.ip})` : ""}{f.port ? `:${f.port}` : ""}</dd></div>
@@ -47,7 +48,14 @@ export default function ExternalFindingDetail() {
           <div><dt className="text-xs uppercase text-ink-3">Fix by</dt><dd>{f.fix_due ? `${fmtTime(f.fix_due)} (${f.sla_basis})${f.overdue_days ? `, overdue ${f.overdue_days} days` : ""}` : "-"}</dd></div>
           <div><dt className="text-xs uppercase text-ink-3">Pre-ASV</dt><dd>{f.fail_reason ? <Tag tone="critical">Fails: {f.fail_reason}</Tag> : <Tag tone="good">Does not fail</Tag>}</dd></div>
         </dl>
-        {f.status_note && <p className="border-t border-line px-4 py-2 text-sm text-ink-2">{f.status_note}</p>}
+        {f.override && (
+          <p className="border-t border-line px-4 py-2 text-sm text-ink-2">
+            {f.override.kind === "accept" ? "Accepted" : `Rated ${f.override.new_severity} instead of ${f.override.from_severity}`} by {f.override.created_by} until {fmtDay(f.override.until)}
+            {f.override.scope === "all" ? " (all hosts)" : ""}. {f.override.reason}{" "}
+            <Link className="text-accent hover:underline" to="/settings/risk-overrides">See all accepted risks</Link>
+          </p>
+        )}
+        {f.status_note && !f.override && <p className="border-t border-line px-4 py-2 text-sm text-ink-2">{f.status_note}</p>}
       </Card>
       <Card title="Description"><p className="whitespace-pre-line p-4 text-sm text-ink-2">{d.description}</p></Card>
       <Card title="Business impact"><p className="p-4 text-sm text-ink-2">{d.impact}</p></Card>
@@ -70,11 +78,11 @@ export default function ExternalFindingDetail() {
           {analyst && f.status !== "resolved" && (
             <div className="flex flex-wrap gap-2">
               <Button onClick={() => openFor(f.id, "dispute")}>Dispute (false positive / compensating control)</Button>
-              {f.status !== "accepted" && <Button onClick={() => openFor(f.id, "accept")}>Accept risk</Button>}
+              {f.status !== "accepted" && !f.override && <Button onClick={() => openFor(f.id, "accept", f)}>Handle this finding</Button>}
               {(f.status === "accepted") && <Button onClick={() => void run(() => externalApi.reopen(f.id))}>Re-open</Button>}
             </div>
           )}
-          <p className="text-xs text-ink-3">Accepting a risk records your decision but still counts in the pre-ASV result. A dispute that a platform owner accepts is listed as an exception and does not fail the report.</p>
+          <p className="text-xs text-ink-3">Accepting a risk records your decision and ends on the date you choose, but still counts in the pre-ASV result. A dispute that a platform owner accepts is listed as an exception and does not fail the report.</p>
         </div>
       </Card>
       {modals}

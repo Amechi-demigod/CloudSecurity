@@ -68,9 +68,24 @@ def _fallback(a: Asset) -> tuple[list[dict], list[str]]:
              "partial": []}], ports
 
 
-def exposure_items(db: Session, provider: str | None = None, subscription: str | None = None,
-                   type_: str | None = None, port: int | None = None, level: str | None = None,
-                   with_paths: bool = True) -> dict[str, Any]:
+CONTROL_KINDS = ("private_endpoint", "firewall", "none")
+
+
+def control_kinds(item: dict) -> set[str]:
+    """Which protecting controls an exposed item has: a private endpoint, firewall-type rules (NSG, security
+    group, firewall rule...), or "none" when it has neither."""
+    kinds = set()
+    if item["private_endpoints"]:
+        kinds.add("private_endpoint")
+    if item["network_controls"]:
+        kinds.add("firewall")
+    return kinds or {"none"}
+
+
+def exposure_items(db: Session, provider: list[str] | None = None, subscription: list[str] | None = None,
+                   type_: list[str] | None = None, port: list[int] | None = None, level: str | None = None,
+                   with_paths: bool = True, protected_by: list[str] | None = None, sensitive: bool | None = None,
+                   attack_path: bool | None = None, has_issues: bool | None = None) -> dict[str, Any]:
     assets = {a.id: a for a in db.scalars(select(Asset).where(Asset.removed_at.is_(None)))}
     exposed = {aid: lvl for aid, a in assets.items() if (lvl := _level(a))}
 
@@ -149,17 +164,25 @@ def exposure_items(db: Session, provider: str | None = None, subscription: str |
               "ports": sorted({x for i in items for x in i["effective_ports"]}, key=lambda s: (len(s), s))}
 
     def keep(i: dict) -> bool:
-        if provider and i["provider"] != provider:
+        if provider and i["provider"] not in provider:
             return False
-        if subscription and i["subscription_id"] != subscription:
+        if subscription and i["subscription_id"] not in subscription:
             return False
-        if type_ and i["type"] != type_:
+        if type_ and i["type"] not in type_:
             return False
         if level and i["level"] != level:
             return False
-        if port is not None:
+        if protected_by and not control_kinds(i) & set(protected_by):
+            return False
+        if sensitive is not None and bool(i["sensitive_data"]) != sensitive:
+            return False
+        if attack_path is not None and bool(i["attack_paths"]) != attack_path:
+            return False
+        if has_issues is not None and bool(i["findings"]["count"] or i["vulnerabilities"]["count"]) != has_issues:
+            return False
+        if port:
             ranges = _ports(i["effective_ports"]) + [r for x in i["partial_exposure"] for r in _ports(x.get("ports") or [])]
-            if not nsg.contains(ranges, port):
+            if not any(nsg.contains(ranges, p) for p in port):
                 return False
         return True
 

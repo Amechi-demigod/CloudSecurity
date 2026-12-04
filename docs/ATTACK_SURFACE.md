@@ -88,7 +88,8 @@ Unverified targets are **never scanned**.
 | Rate limiting | Per host: `EXTERNAL_HOST_RATE` connection attempts per second (20) and `EXTERNAL_HOST_PARALLEL` parallel connections (10). |
 | Timeouts | Connect `EXTERNAL_CONNECT_TIMEOUT` (4 s), read `EXTERNAL_READ_TIMEOUT` (6 s). |
 | Maximum duration | `EXTERNAL_MAX_SCAN_SECONDS` (3600): the scan stops, the result is marked partial and nothing is auto-resolved. Scans left "running" by a dead process are failed after the limit plus 10 minutes. |
-| Scan window | Optional per target (UTC hours, may wrap midnight, `PUT /api/external/targets/{id}/window`); targets outside it are skipped. (API only; no console control yet.) |
+| Scan window | Optional per target (UTC hours, may wrap midnight, `PUT /api/external/targets/{id}/window`). **Scheduled scans** skip a target outside its window; **Scan now**, a single-target scan and re-tests run straight away. The console (Domains & IPs > Edit) shows and edits it in Lagos time (UTC+1; there is no organisation time zone setting yet). |
+| Scan profile | Per target (`scan_profile`, `PUT /api/external/targets/{id}/scan-profile`): **quick** = the 20 `QUICK_PORTS` (a subset of the 115) with TLS and web checks, no default-password checks; **standard** (default) = the 115 ports and every check; **deep** is refused (422 "Deep scans are coming soon"). An IP shared by several targets is scanned with the standard ports unless every target of it is quick. |
 | Limits | 25 targets per organisation, /24 per range, 512 hosts per scan, 200 subdomains per domain. |
 | Identification | HTTP User-Agent `Sentrigis-AttackSurface/1.0 (+https://sentrigis.com/scanner)`. The egress IP (`EXTERNAL_SCANNER_EGRESS_IP`) is not shown in the console or the report: it is only used by the address guard (the scanner never scans its own server) and is listed on the public sentrigis.com/scanner page for allow-listing. |
 | No contents stored | File probes are HEAD / `Range: bytes=0-255`; only status, size, type and "signature matched" are stored. Cookie values and credentials never are. |
@@ -140,7 +141,8 @@ and STARTTLS are not covered.
 | Denial-of-service-only vulnerability (CVE with no confidentiality / integrity impact) | Does not fail |
 | Accepted dispute (false positive / compensating control) | Does not fail; listed as an exception in Part 3a |
 | Resolved finding | Not counted |
-| "Accepted risk" status | Still counts |
+| "Accepted risk" status (with an end date, [RISK_OVERRIDES.md](RISK_OVERRIDES.md)) | Still counts; the report lists it in Part 3a as an exception with its reason and end date |
+| Severity changed by the team | The pass / fail rules use the CVSS score, so a changed severity does not change the result |
 
 A host passes when none of its counted findings fails; the overall result is "Likely pass" only if every host passes.
 The scanner sends no injection payloads, so SQL injection / XSS can only be indicated through matched CVEs.
@@ -158,6 +160,19 @@ component with severity, CVSS, status and exceptions / false positives / compens
 (remote access, browsable directories, scripts from other domains, default credentials); Part 3c customer-declared
 scope; the rule table. PDF through the repository's dependency-free PDF writer, plus an in-console view. A generated
 report is a stored snapshot.
+
+## Scan history (what changed)
+
+Every stored scan records what it did to the findings (`external_finding_events`: `new`, `fixed`, `reopened`, written in
+`service.persist`) and which systems were new (`external_scans.new_host_names`). `GET /api/external/scans/{id}/changes`
+answers with the scan, the scan it was compared with (the previous finished one), the counts (new, fixed, reopened, still
+open, new systems) and the lists; `changes.pdf` is the same as a PDF. Scans from before the events existed have
+`history_available: false` ("Change details are kept for scans from <date> onwards", the date of the first scan that
+recorded them). The **Scan history** tab lists the scans with their trigger, systems, would pass / fail and change counts.
+
+Demo data: `app/external/demo.py` adds three simulated scans with their events and a new system (default organisation in
+SIMULATION_MODE unless `EXTERNAL_DEMO_DATA=false`; organisations named in `EXTERNAL_DEMO_ORGS` at the next restart;
+`python -m app.external.demo --org <slug|id|name>`). Idempotent.
 
 ## Disputes
 

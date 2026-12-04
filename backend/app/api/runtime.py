@@ -14,6 +14,7 @@ from .. import config, modules
 from ..auth import audit, client_ip, require_analyst
 from ..db import get_db
 from ..models import Alert, AlertEvent, Asset, RuntimeEvent, User, get_asset, get_runtime_event
+from ..multi import matches, multi
 from ..notifications import builtin as notify
 from ..schemas import (
     AlertDetail,
@@ -144,13 +145,13 @@ def list_events(
     db: Session = Depends(get_db),
     asset_id: str | None = None,
     event_type: str | None = None,
-    source: str | None = Query(None, description="simulated | sensor"),
+    source: list[str] | None = Query(None, description="simulated | sensor, one or several"),
     since: datetime | None = None,
     limit: int = Query(100, ge=1, le=1000),
 ):
     stmt = select(RuntimeEvent)
-    if source:
-        stmt = stmt.where(RuntimeEvent.source == source)
+    if sources := multi(source):
+        stmt = stmt.where(matches(RuntimeEvent.source, sources))
     if asset_id:
         stmt = stmt.where(RuntimeEvent.asset_id == asset_id)
     if event_type:
@@ -170,21 +171,23 @@ def _alert_out(a: Alert, names: dict[str, tuple[str, str]]) -> AlertOut:
 @router.get("/alerts", response_model=list[AlertOut])
 def list_alerts(
     db: Session = Depends(get_db),
-    status: str | None = Query(None, description="open|acknowledged|resolved (default: not resolved)"),
-    severity: str | None = None,
+    status: list[str] | None = Query(None, description="open|acknowledged|resolved|all, one or several "
+                                                       "(default: not resolved)"),
+    severity: list[str] | None = Query(None, description="One or several severities"),
     rule_id: str | None = None,
     asset_id: str | None = None,
     limit: int = Query(200, le=2000),
 ):
     stmt = select(Alert)
-    if status == "all":
+    statuses = multi(status)
+    if "all" in statuses:
         pass
-    elif status:
-        stmt = stmt.where(Alert.status == status)
+    elif statuses:
+        stmt = stmt.where(matches(Alert.status, statuses))
     else:
         stmt = stmt.where(Alert.status != "resolved")
-    if severity:
-        stmt = stmt.where(Alert.severity == severity)
+    if severities := multi(severity):
+        stmt = stmt.where(matches(Alert.severity, severities))
     if rule_id:
         stmt = stmt.where(Alert.rule_id == rule_id)
     if asset_id:

@@ -9,12 +9,14 @@ The EOL table is bundled (engine/eol.py, endoflife.date): no network call.
 """
 from __future__ import annotations
 
+import re
 from datetime import datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..engine import eol
+from ..engine import overrides as ovr
 from ..engine.risk import cvss_severity
 from ..models import Asset, Vulnerability, new_id
 from ..notifications import builtin as notify
@@ -47,6 +49,7 @@ def eol_items(a: Asset) -> list[dict]:
 
 def sync_eol_vulnerabilities(db: Session, assets: list[Asset], now: datetime) -> dict:
     opened = resolved = 0
+    overrides = ovr.load_active(db, ovr.VULNERABILITY)
     for a in assets:
         if a is None:
             continue
@@ -55,12 +58,13 @@ def sync_eol_vulnerabilities(db: Session, assets: list[Asset], now: datetime) ->
             Vulnerability.asset_id == a.id, Vulnerability.source == SOURCE))}
         for key, i in items.items():
             v = existing.get(key)
-            is_new = v is None or v.status != "open"
+            is_new = v is None or v.status == "resolved"  # an accepted one stays accepted
             if v is None:
                 v = Vulnerability(id=new_id(), asset_id=a.id, source=SOURCE, match_key=key, first_seen=now)
                 db.add(v)
-            v.status, v.resolved_at = "open", None
-            v.cve_id = f"EOL-{i['stack'].upper()}-{i['version']}"[:32]
+            if v.status in ("resolved", None):
+                v.status, v.resolved_at = "open", None
+            v.cve_id = re.sub(r"[^A-Za-z0-9._:-]", "", f"EOL-{i['stack'].upper()}-{i['version']}")[:32]
             v.package, v.version, v.fixed_version = eol.STACK_LABEL.get(i["stack"], i["stack"]), i["version"], None
             v.title = f"{i['label']} is end-of-life since {i['eol_date']}"
             v.cvss, v.severity = EOL_CVSS, cvss_severity(EOL_CVSS)
@@ -69,12 +73,13 @@ def sync_eol_vulnerabilities(db: Session, assets: list[Asset], now: datetime) ->
             v.last_seen = now
             v.evidence = {"eol_date": i["eol_date"], "runtime": i["label"], "source": "endoflife.date",
                           "url": f"https://endoflife.date/{EOL_SLUG.get(i['stack'], i['stack'])}"}
-            if is_new:
+            ovr.refresh_vulnerability(v, overrides)
+            if is_new and v.status != "accepted":  # no alerts for an accepted one
                 db.flush()
                 notify.vulnerability_found(db, v)
                 opened += 1
         for key, v in existing.items():
-            if key not in items and v.status == "open":
+            if key not in items and v.status in ("open", "accepted"):
                 v.status, v.resolved_at = "resolved", now
                 resolved += 1
     db.flush()

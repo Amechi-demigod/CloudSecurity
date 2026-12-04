@@ -30,7 +30,8 @@ export default function IdentitiesTab({ range, account }: TabProps) {
   const days = d.days;
   const sub = account || undefined;
   const findings = (p: Record<string, string | undefined> = {}) => href("/findings", { category: "Identity", subscription: sub, ...p });
-  const inventory = (type?: string) => href("/inventory", { type, subscription: sub });
+  const inventory = (type?: string, p: Record<string, string | undefined> = {}) => href("/inventory", { type, subscription: sub, ...p });
+  const types = (parts?: { key: string }[]) => parts?.map((x) => x.key).join(",");
   const ruleMax = Math.max(1, ...d.rules.map((r) => r.findings));
 
   return (
@@ -39,7 +40,7 @@ export default function IdentitiesTab({ range, account }: TabProps) {
         <KpiTile
           label="Cloud identities"
           value={k.identities.value}
-          to={inventory(k.identities.parts?.length === 1 ? k.identities.parts[0].key : undefined)}
+          to={inventory(types(k.identities.parts))}
           hint="Show identities in the inventory"
           delta={k.identities.delta}
           days={days}
@@ -48,11 +49,11 @@ export default function IdentitiesTab({ range, account }: TabProps) {
         <KpiTile
           label="Privileged identities"
           value={k.privileged.value}
-          to={findings()}
+          to={inventory(types(k.privileged.parts), { privileged: "yes" })}
           hint="Owner / Contributor / admin at subscription, account or project scope"
           delta={k.privileged.delta}
           days={days}
-          segments={catSegments(k.privileged.parts, (p) => inventory(p.key))}
+          segments={catSegments(k.privileged.parts, (p) => inventory(p.key, { privileged: "yes" }))}
         />
         <KpiTile
           label="Identity findings"
@@ -69,7 +70,7 @@ export default function IdentitiesTab({ range, account }: TabProps) {
           to={href("/attack-paths", { view: "confirmed" })}
           hint="Identities on a confirmed attack path, by the path's severity"
           days={days}
-          segments={sevSegments(k.on_paths.parts, () => href("/attack-paths", { view: "confirmed" }))}
+          segments={sevSegments(k.on_paths.parts, (s) => href("/attack-paths", { view: "confirmed", severity: s }))}
         />
       </div>
 
@@ -90,7 +91,7 @@ export default function IdentitiesTab({ range, account }: TabProps) {
               ),
               total: r.findings,
               segments: [{ key: r.severity, label: `${r.severity} · ${r.identities} identities`, count: r.findings, color: SEV_COLOR[r.severity] }],
-              to: findings({ severity: r.severity }),
+              to: findings({ severity: r.severity, rule: r.rule_id }),
               hint: `${r.rule_id}: ${r.title}`,
             }))}
           />

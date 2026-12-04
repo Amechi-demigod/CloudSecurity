@@ -1,6 +1,6 @@
 import { Laptop } from "lucide-react";
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, qs, type DeviceHealth, type DeviceSummary } from "../../api";
 import { useAuth } from "../../auth/context";
 import { CLASS_FILTER_OPTIONS, CLASS_LABEL } from "../../lib/deviceClass";
@@ -11,8 +11,10 @@ import {
   FilterBar,
   FilterChips,
   FilterSearch,
+  FilterMulti,
   FilterSelect,
-  MoreMenu,
+  FromDashboardBanner,
+    MoreMenu,
   NameCell,
   NumCell,
   PageHeader,
@@ -31,10 +33,12 @@ import { OS_LABEL, osLine } from "../../lib/devices";
 import { fmtAgo } from "../../lib/format";
 import { useApi } from "../../lib/useApi";
 import { useSortState } from "../../lib/useSort";
+import { useUrlMulti } from "../../lib/urlState";
 import { useUrlState } from "../../lib/useUrlState";
 import { BulkActionsBar } from "./BulkActions";
 import FleetMap from "./FleetMap";
 import { PAGE_INFO } from "../../lib/pageInfo";
+import { multiChips } from "../../lib/multiFilter";
 
 const HEALTH_PILL: Record<DeviceHealth, { tone: PillTone; label: string }> = {
   critical: { tone: "critical", label: "At risk" },
@@ -83,12 +87,17 @@ export default function Devices() {
   const { can } = useAuth();
   // Search, filters and sort live in the URL (?health=critical, ?issue=firewall_off, ?connectivity=stale ...) for dashboard links.
   const [q, setQ] = useUrlState("q");
-  const [os, setOs] = useUrlState("os");
-  const [health, setHealth] = useUrlState("health");
+  const [, setParams] = useSearchParams();
+  const [os, setOs] = useUrlMulti("os");
+  const [health, setHealth] = useUrlMulti("health");
   const [issue, setIssue] = useUrlState("issue");
   const [connectivity, setConnectivity] = useUrlState("connectivity");
-  const [status, setStatus] = useUrlState("status", "active");
-  const [deviceClass, setDeviceClass] = useUrlState("class");
+  const [statusSel, setStatus] = useUrlMulti("status");
+  // No status chosen means enrolled computers; the old ?status=all means enrolled and removed.
+  const status = statusSel.length === 0 ? ["active"] : statusSel.includes("all") ? ["active", "revoked"] : statusSel;
+  const statusKey = status.join(",");
+  const isDefaultStatus = statusKey === "active";
+  const [deviceClass, setDeviceClass] = useUrlMulti("class");
   const [virtual, setVirtual] = useUrlState("virtual");
   const [usb, setUsb] = useUrlState("usb");
   const [missingFilter, setMissingFilter] = useUrlState("missing");
@@ -99,10 +108,10 @@ export default function Devices() {
   const [view, setView] = useUrlState("view");
   // The server sorts the whole result (the list is capped), so the sort goes to the API.
   const sorted = useSortState(["name", "os", "class", "user", "health", "issues", "seen", "agent", "usb", "updates"], { key: "name", dir: "asc" }, { health: "desc", issues: "desc", seen: "desc", updates: "desc" });
-  const filters = { sort: sorted.sort.key, dir: sorted.sort.dir, q: q.trim() || undefined, os, health, issue, connectivity, status, usb, updates, device_class: deviceClass || undefined, virtual: virtual || undefined, missing: missingFilter || undefined };
-  const { data, error, loading, reload } = useApi(() => api.devices(filters), [q, os, health, issue, connectivity, status, usb, updates, deviceClass, virtual, missingFilter, sorted.sort.key, sorted.sort.dir], 30000);
+  const filters = { sort: sorted.sort.key, dir: sorted.sort.dir, q: q.trim() || undefined, os: os.join(",") || undefined, health: health.join(",") || undefined, issue, connectivity, status: statusKey, usb, updates, device_class: deviceClass.join(",") || undefined, virtual: virtual || undefined, missing: missingFilter || undefined };
+  const { data, error, loading, reload } = useApi(() => api.devices(filters), [q, os.join(","), health.join(","), issue, connectivity, statusKey, usb, updates, deviceClass.join(","), virtual, missingFilter, sorted.sort.key, sorted.sort.dir], 30000);
   const { data: summary } = useApi(api.deviceSummary, [], 30000);
-  const filtered = !!(q || os || health || issue || connectivity || usb || updates || deviceClass || virtual || missingFilter) || status !== "active";
+  const filtered = !!(q || os.length || health.length || issue || connectivity || usb || updates || deviceClass.length || virtual || missingFilter) || !isDefaultStatus;
   // Bulk endpoint actions (admins): the selection is limited to the rows shown.
   const bulk = can("admin");
   const shown = new Set((data ?? []).map((d) => d.id));
@@ -114,28 +123,16 @@ export default function Devices() {
   const { data: releases } = useApi(() => api.agentReleases().catch(() => null), [], 60000);
   const { data: missing } = useApi(() => api.devices({ updates: "security", status: "active" }).catch(() => null), [], 60000);
 
-  const clearAll = () => {
-    setQ("");
-    setOs("");
-    setHealth("");
-    setIssue("");
-    setConnectivity("");
-    setStatus("active");
-    setDeviceClass("");
-    setVirtual("");
-    setUsb("");
-    setMissingFilter("");
-    setUpdates("");
-  };
+  // one update for every filter in the URL (separate updates would overwrite each other); the List / Map view stays
+  const clearAll = () => setParams(new URLSearchParams(view ? { view } : {}), { replace: true });
   const opt = (list: { value: string; label: string }[], v: string) => list.find((o) => o.value === v)?.label ?? v;
   const HEALTH_OPTS = [
-    { value: "", label: "All" },
     { value: "critical", label: "At risk" },
     { value: "warning", label: "Warning" },
     { value: "healthy", label: "Healthy" },
     { value: "unknown", label: "No data" },
   ];
-  const OS_OPTS = [{ value: "", label: "All" }, { value: "windows", label: "Windows" }, { value: "macos", label: "macOS" }, { value: "linux", label: "Linux" }];
+  const OS_OPTS = [{ value: "windows", label: "Windows" }, { value: "macos", label: "macOS" }, { value: "linux", label: "Linux" }];
   const SEEN_OPTS = [
     { value: "", label: "Any" },
     { value: "active", label: "Online (< 24h)" },
@@ -155,21 +152,22 @@ export default function Devices() {
     { value: "unknown", label: "Not reported" },
   ];
   const MISSING_OPTS = [{ value: "", label: "All" }, { value: "true", label: "Missing" }];
-  const STATUS_OPTS = [{ value: "active", label: "Enrolled" }, { value: "revoked", label: "Removed" }, { value: "all", label: "All" }];
+  const STATUS_OPTS = [{ value: "active", label: "Enrolled" }, { value: "revoked", label: "Removed" }];
+  const classOptions = CLASS_FILTER_OPTIONS.filter((o) => o.value);
   const chips: FilterChip[] = [
-    q && { label: "Search", value: q, onRemove: () => setQ("") },
-    os && { label: "OS", value: opt(OS_OPTS, os), onRemove: () => setOs("") },
-    deviceClass && { label: "Class", value: opt(CLASS_FILTER_OPTIONS, deviceClass), onRemove: () => setDeviceClass("") },
-    virtual && { label: "Type", value: opt(VIRTUAL_OPTS, virtual), onRemove: () => setVirtual("") },
-    health && { label: "Health", value: opt(HEALTH_OPTS, health), onRemove: () => setHealth("") },
-    issue && { label: "Issue", value: opt(ISSUE_OPTS, issue), onRemove: () => setIssue("") },
-    connectivity && { label: "Last seen", value: opt(SEEN_OPTS, connectivity), onRemove: () => setConnectivity("") },
-    usb && { label: "USB storage", value: opt(USB_OPTS, usb), onRemove: () => setUsb("") },
-    updates && { label: "Updates", value: opt(UPDATE_OPTS, updates), onRemove: () => setUpdates("") },
-    missingFilter && { label: "Missing", value: opt(MISSING_OPTS, missingFilter), onRemove: () => setMissingFilter("") },
-    status !== "active" && { label: "Status", value: opt(STATUS_OPTS, status), onRemove: () => setStatus("active") },
-  ].filter((c): c is FilterChip => !!c);
-  const moreActive = [deviceClass, virtual, issue, usb, updates, missingFilter, status !== "active" ? status : ""].filter(Boolean).length;
+    ...(q ? [{ label: "Search", value: q, onRemove: () => setQ("") }] : []),
+    ...multiChips({ label: "OS", values: os, options: OS_OPTS, labelOf: (v) => opt(OS_OPTS, v), onChange: setOs }),
+    ...multiChips({ label: "Class", values: deviceClass, options: classOptions, labelOf: (v) => opt(classOptions, v), onChange: setDeviceClass }),
+    ...(virtual ? [{ label: "Type", value: opt(VIRTUAL_OPTS, virtual), onRemove: () => setVirtual("") }] : []),
+    ...multiChips({ label: "Health", values: health, options: HEALTH_OPTS, labelOf: (v) => opt(HEALTH_OPTS, v), onChange: setHealth }),
+    ...(issue ? [{ label: "Issue", value: opt(ISSUE_OPTS, issue), onRemove: () => setIssue("") }] : []),
+    ...(connectivity ? [{ label: "Last seen", value: opt(SEEN_OPTS, connectivity), onRemove: () => setConnectivity("") }] : []),
+    ...(usb ? [{ label: "USB storage", value: opt(USB_OPTS, usb), onRemove: () => setUsb("") }] : []),
+    ...(updates ? [{ label: "Updates", value: opt(UPDATE_OPTS, updates), onRemove: () => setUpdates("") }] : []),
+    ...(missingFilter ? [{ label: "Missing", value: opt(MISSING_OPTS, missingFilter), onRemove: () => setMissingFilter("") }] : []),
+    ...(isDefaultStatus ? [] : multiChips({ label: "Status", values: status, options: STATUS_OPTS, labelOf: (v) => opt(STATUS_OPTS, v), onChange: setStatus })),
+  ];
+  const moreActive = [deviceClass.length, virtual, issue, usb, updates, missingFilter, isDefaultStatus ? "" : statusKey].filter(Boolean).length;
 
   // "Needs attention": the most common issues across the fleet (summary endpoint), worst first, then offline computers.
   const offline = summary ? summary.connectivity.stale + summary.connectivity.inactive : 0;
@@ -245,8 +243,8 @@ export default function Devices() {
                 : Object.entries(summary.by_os).map(([k, v]) => `${v} ${OS_LABEL[k] ?? k}`).join(" · ") || "none enrolled"
             }
           />
-          <Stat label="Healthy" onSelect={() => setHealth(health === "healthy" ? "" : "healthy")} selected={health === "healthy"} value={summary.by_health.healthy} sub={`${summary.by_health.warning} warning`} />
-          <Stat label="At risk" onSelect={() => setHealth(health === "critical" ? "" : "critical")} selected={health === "critical"} value={summary.by_health.critical} sub="need action" />
+          <Stat label="Healthy" onSelect={() => setHealth(health.join() === "healthy" ? [] : ["healthy"])} selected={health.join() === "healthy"} value={summary.by_health.healthy} sub={`${summary.by_health.warning} warning`} />
+          <Stat label="At risk" onSelect={() => setHealth(health.join() === "critical" ? [] : ["critical"])} selected={health.join() === "critical"} value={summary.by_health.critical} sub="need action" />
           <Stat label="Encrypted" value={summary.encrypted_percent === null ? "—" : `${summary.encrypted_percent}%`} sub={`of ${summary.encryption_known} reporting`} />
           <Stat label="Firewall on" value={summary.firewall_percent === null ? "—" : `${summary.firewall_percent}%`} sub={`of ${summary.firewall_known} reporting`} />
           <Stat label="Offline" onSelect={() => setConnectivity(connectivity === "offline" ? "" : "offline")} selected={connectivity === "offline"} value={offline} sub="no check-in for 24h+" />
@@ -254,24 +252,25 @@ export default function Devices() {
       )}
       <AttentionList title="Needs attention" hint="Click one to filter the list below" items={attention} />
       <div className="rounded-xl border border-line bg-surface-1 p-4">
+        <FromDashboardBanner count={data?.length} noun="computers" />
         <FilterBar
           count={data ? `${data.length} ${data.length === 1 ? "computer" : "computers"}` : undefined}
           moreActive={moreActive}
           more={
             <>
-              <FilterSelect label="Class" value={deviceClass} onChange={setDeviceClass} options={CLASS_FILTER_OPTIONS} />
+              <FilterMulti label="Class" values={deviceClass} onChange={setDeviceClass} options={classOptions} />
               <FilterSelect label="Type" value={virtual} onChange={setVirtual} options={VIRTUAL_OPTS} />
               <FilterSelect label="Issue" value={issue} onChange={setIssue} options={ISSUE_OPTS} />
               <FilterSelect label="USB storage" value={usb} onChange={setUsb} options={USB_OPTS} />
               <FilterSelect label="Updates" value={updates} onChange={setUpdates} options={UPDATE_OPTS} />
               <FilterSelect label="Missing" value={missingFilter} onChange={setMissingFilter} options={MISSING_OPTS} />
-              <FilterSelect label="Status" value={status} onChange={setStatus} options={STATUS_OPTS} />
+              <FilterMulti label="Status" values={status} onChange={setStatus} options={STATUS_OPTS} />
             </>
           }
         >
           <FilterSearch value={q} onChange={setQ} placeholder="Name, serial, model" label="Search computers" />
-          <FilterSelect label="OS" value={os} onChange={setOs} options={OS_OPTS} />
-          <FilterSelect label="Health" value={health} onChange={setHealth} options={HEALTH_OPTS} />
+          <FilterMulti label="OS" values={os} onChange={setOs} options={OS_OPTS} />
+          <FilterMulti label="Health" values={health} onChange={setHealth} options={HEALTH_OPTS} />
           <FilterSelect label="Last seen" value={connectivity} onChange={setConnectivity} options={SEEN_OPTS} />
         </FilterBar>
         <FilterChips chips={chips} onClearAll={clearAll} />

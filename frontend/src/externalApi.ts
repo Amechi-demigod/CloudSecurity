@@ -33,9 +33,13 @@ export interface ExtTarget {
   consent_at: string | null;
   window_start_hour: number | null;
   window_end_hour: number | null;
+  /** quick | standard | deep (deep is not available yet). */
+  scan_profile: ExtScanProfile;
   created_at: string;
   proof: ExtProof | null;
 }
+
+export type ExtScanProfile = "quick" | "standard" | "deep";
 
 export interface ExtScan {
   id: string;
@@ -52,6 +56,32 @@ export interface ExtScan {
   targets: string[];
   skipped: { value: string; reason: string }[];
   message: string;
+  /** Set by GET /scans: what the scan changed (null for scans from before this was kept) and whether it was the first. */
+  changes?: { new: number; fixed: number; reopened: number } | null;
+  first?: boolean;
+}
+
+/** One finding in "what changed". */
+export interface ExtChangeRow {
+  id: string;
+  ref: string;
+  severity: ExtSeverity;
+  title: string;
+  host: string;
+  port: number | null;
+}
+
+/** GET /scans/{id}/changes */
+export interface ExtScanChanges {
+  scan: ExtScan;
+  compared_with: { id: string; started_at: string } | null;
+  history_available: boolean;
+  history_since: string;
+  counts: { new: number; fixed: number; reopened: number; still_open: number; new_systems: number };
+  new: ExtChangeRow[];
+  fixed: ExtChangeRow[];
+  reopened: ExtChangeRow[];
+  new_systems: string[];
 }
 
 export interface ExtOverview {
@@ -112,6 +142,9 @@ export interface ExtFinding {
   fix_due: string | null;
   overdue_days: number | null;
   days_left: number | null;
+  /** The scanner's severity, when the team changed it ("High → Low"). */
+  original_severity?: ExtSeverity | null;
+  override_id?: string | null;
 }
 
 export type ExtFindingFilter = {
@@ -197,6 +230,8 @@ export interface ExtFindingDetail extends ExtFinding {
   fail_reason: string | null;
   sla_basis: string | null;
   disputes: ExtDispute[];
+  /** The active accepted risk / severity change that covers this finding. */
+  override: RiskOverride | null;
 }
 
 export interface ExtReportData {
@@ -212,6 +247,7 @@ export interface ExtReportData {
   vulnerabilities: {
     ref: string; title: string; host: string; ip: string | null; port: number | null; severity: string; cvss: number;
     result: string; reason: string | null; exception: { kind: string; reason: string; reviewed_by: string; note: string } | null;
+    override?: { kind: string; reason: string; by: string; until: string; new_severity: string | null; from_severity: string | null } | null;
   }[];
   special_notes: { key: string; label: string; items: { host: string; port: number | null; item: string }[] }[];
   exceptions: unknown[];
@@ -231,6 +267,41 @@ export interface ExtApproval extends ExtTarget {
   organization_id: string;
   organization: string;
 }
+
+/** An accepted risk or a severity change that ends on a date (backend app/services/risk_overrides.py). */
+export interface RiskOverride {
+  id: string;
+  area: "external" | "vulnerability";
+  kind: "accept" | "severity";
+  new_severity: string | null;
+  from_severity: string | null;
+  scope: "this" | "all";
+  title: string;
+  where: string;
+  reason: string;
+  created_by: string;
+  created_at: string;
+  until: string;
+  days_left: number;
+  ending_soon: boolean;
+  ended_at: string | null;
+  ended_by: string | null;
+  end_reason: "expired" | "ended" | null;
+  finding_id: string | null;
+  vulnerability_id: string | null;
+  cve_id: string | null;
+}
+
+/** What "Handle this finding" sends. */
+export interface OverrideBody {
+  kind: "accept" | "severity";
+  new_severity?: string;
+  scope: "this" | "all";
+  reason: string;
+  until: string;
+}
+
+export type OverrideView = "active" | "ending" | "ended";
 
 const j = (body: unknown) => ({ body: JSON.stringify(body) });
 const qs = (p: Record<string, string | undefined>) => {
@@ -253,17 +324,22 @@ export const externalApi = {
     request<ExtTarget>(`/api/external/targets/${id}/default-passwords`, { method: "PUT", ...j({ enabled, consent }) }),
   setWindow: (id: string, start_hour: number | null, end_hour: number | null) =>
     request<ExtTarget>(`/api/external/targets/${id}/window`, { method: "PUT", ...j({ start_hour, end_hour }) }),
+  setScanProfile: (id: string, scan_profile: ExtScanProfile) =>
+    request<ExtTarget>(`/api/external/targets/${id}/scan-profile`, { method: "PUT", ...j({ scan_profile }) }),
   setScope: (text: string, confirm: boolean) => request<ExtOverview["scope"]>("/api/external/scope", { method: "PUT", ...j({ text, confirm }) }),
   setSchedule: (enabled: boolean | null, interval_hours: number | null) =>
     request<ExtOverview["schedule"]>("/api/external/schedule", { method: "PUT", ...j({ enabled, interval_hours }) }),
   scans: () => request<ExtScan[]>("/api/external/scans"),
+  scanChanges: (id: string) => request<ExtScanChanges>(`/api/external/scans/${id}/changes`),
+  scanChangesPdfUrl: (id: string) => `${BASE}/api/external/scans/${id}/changes.pdf`,
   scanNow: () => request<ExtScan>("/api/external/scans", { method: "POST" }),
   scanTarget: (id: string) => request<ExtScan>(`/api/external/targets/${id}/scan`, { method: "POST" }),
   hosts: () => request<ExtHost[]>("/api/external/hosts"),
   findings: (p: ExtFindingFilter = {}) => request<ExtFinding[]>(`/api/external/findings${qs(p)}`),
   findingsGrouped: (p: ExtFindingFilter = {}) => request<ExtFindingGroup[]>(`/api/external/findings/grouped${qs(p)}`),
   finding: (id: string) => request<ExtFindingDetail>(`/api/external/findings/${id}`),
-  acceptRisk: (id: string, reason: string) => request<ExtFindingDetail>(`/api/external/findings/${id}/accept-risk`, { method: "POST", ...j({ reason }) }),
+  /** Accept the risk, or change the severity, until a date. */
+  handleFinding: (id: string, body: OverrideBody) => request<ExtFindingDetail>(`/api/external/findings/${id}/accept-risk`, { method: "POST", ...j(body) }),
   reopen: (id: string) => request<ExtFindingDetail>(`/api/external/findings/${id}/reopen`, { method: "POST" }),
   dispute: (id: string, kind: ExtDispute["kind"], reason: string) =>
     request<ExtFindingDetail>(`/api/external/findings/${id}/dispute`, { method: "POST", ...j({ kind, reason }) }),
@@ -281,6 +357,17 @@ export const externalApi = {
   platformDisputes: () => request<ExtDispute[]>("/api/platform/external/disputes"),
   decideDispute: (id: string, approve: boolean, note: string) =>
     request<ExtDispute>(`/api/platform/external/disputes/${id}/decide`, { method: "POST", ...j({ approve, note }) }),
+};
+
+// ---- Accepted risks and overrides (backend app/api/risk_overrides.py) ----
+export const riskOverridesApi = {
+  list: (view: OverrideView, area?: string) =>
+    request<{ counts: Record<OverrideView, number>; items: RiskOverride[] }>(`/api/risk-overrides${qs({ view, area })}`),
+  extend: (id: string, until: string) => request<RiskOverride>(`/api/risk-overrides/${id}/extend`, { method: "POST", ...j({ until }) }),
+  end: (id: string) => request<RiskOverride>(`/api/risk-overrides/${id}/end`, { method: "POST" }),
+  /** Handle one vulnerability: this device only, or the CVE everywhere. */
+  handleVulnerability: (id: string, body: OverrideBody) =>
+    request<RiskOverride>(`/api/vulnerabilities/${encodeURIComponent(id)}/override`, { method: "POST", ...j(body) }),
 };
 
 // ---- Reputation checks (backend app/external/reputation, docs/REPUTATION.md) ----

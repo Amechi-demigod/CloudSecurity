@@ -39,6 +39,7 @@ from ..models import (
     utcnow,
 )
 from ..modules import VULNERABILITIES, require_module
+from ..multi import matches, multi
 from ..notifications import host_isolation_source
 from ..schemas_devices import (
     COMMAND_ROLES,
@@ -100,18 +101,23 @@ def _filtered_devices(db: Session, *, q, os, health, issue, connectivity, status
                       usb, updates, limit, sort, dir, missing=None) -> list[tuple[Device, dict]]:
     """The Computers & servers page's query: (device, summary) pairs, filtered, sorted, then limited."""
     stmt = select(Device)
-    if device_class == "unknown":
-        stmt = stmt.where(Device.device_class.is_(None))
-    elif device_class:
-        stmt = stmt.where(Device.device_class == device_class)
+    os = multi(os, ("windows", "macos", "linux"), "os")
+    health = multi(health, ("healthy", "warning", "critical", "unknown"), "health")
+    statuses = multi(status, ("active", "revoked", "all"), "status") or ["active"]
+    classes = multi(device_class, ("workstation", "server", "domain_controller", "unknown"), "device_class")
+    if classes:
+        known = [c for c in classes if c != "unknown"]
+        conds = ([Device.device_class.in_(known)] if known else []) + (
+            [Device.device_class.is_(None)] if "unknown" in classes else [])
+        stmt = stmt.where(or_(*conds))
     if virtual is True:
         stmt = stmt.where(Device.is_virtual.is_(True))
     elif virtual is False:
         stmt = stmt.where(or_(Device.is_virtual.is_(False), Device.is_virtual.is_(None)))
-    if status != "all":
-        stmt = stmt.where(Device.status == status)
+    if "all" not in statuses:
+        stmt = stmt.where(matches(Device.status, statuses))
     if os:
-        stmt = stmt.where(Device.os_family == os)
+        stmt = stmt.where(matches(Device.os_family, os))
     if group:
         stmt = stmt.where(Device.device_group == group)
     if q:
@@ -122,7 +128,7 @@ def _filtered_devices(db: Session, *, q, os, health, issue, connectivity, status
     out: list[tuple[Device, dict]] = []
     for d in db.scalars(stmt.order_by(Device.hostname)):
         sm = svc.summarize(d, now)
-        if health and sm["health"] != health:
+        if health and sm["health"] not in health:
             continue
         if connectivity and sm["connectivity"] not in (("stale", "inactive") if connectivity == "offline" else (connectivity,)):
             continue
@@ -144,14 +150,15 @@ def _filtered_devices(db: Session, *, q, os, health, issue, connectivity, status
 @router.get("", response_model=list[DeviceSummaryOut])
 def list_devices(db: Session = Depends(get_db),
                  q: str | None = Query(None, max_length=255),
-                 os: str | None = Query(None, pattern="^(windows|macos|linux)$"),
-                 health: str | None = Query(None, pattern="^(healthy|warning|critical|unknown)$"),
+                 os: list[str] | None = Query(None, description="windows|macos|linux, one or several"),
+                 health: list[str] | None = Query(None, description="healthy|warning|critical|unknown, one or several"),
                  issue: str | None = Query(None, max_length=64),
                  connectivity: str | None = Query(None, pattern="^(active|stale|inactive|never|offline)$",
                                                    description="offline = stale or inactive (no check-in for 24 h+)"),
-                 status: str = Query("active", pattern="^(active|revoked|all)$"),
+                 status: list[str] = Query(["active"], description="active|revoked|all, one or several"),
                  group: str | None = Query(None, max_length=64),
-                 device_class: str | None = Query(None, pattern="^(workstation|server|domain_controller|unknown)$"),
+                 device_class: list[str] | None = Query(None, description="workstation|server|domain_controller|"
+                                                                          "unknown, one or several"),
                  virtual: bool | None = Query(None, description="true: virtual machines only; false: physical only"),
                  usb: str | None = Query(None, pattern="^(blocked|allowed|unknown)$",
                                          description="USB mass storage as last reported (Windows, agent 1.4.0+)"),
@@ -195,13 +202,13 @@ def export_devices(request: Request,
                    user: User = Depends(current_user),
                    db: Session = Depends(get_db),
                    q: str | None = Query(None, max_length=255),
-                   os: str | None = Query(None, pattern="^(windows|macos|linux)$"),
-                   health: str | None = Query(None, pattern="^(healthy|warning|critical|unknown)$"),
+                   os: list[str] | None = Query(None),
+                   health: list[str] | None = Query(None),
                    issue: str | None = Query(None, max_length=64),
                    connectivity: str | None = Query(None, pattern="^(active|stale|inactive|never|offline)$"),
-                   status: str = Query("active", pattern="^(active|revoked|all)$"),
+                   status: list[str] = Query(["active"]),
                    group: str | None = Query(None, max_length=64),
-                   device_class: str | None = Query(None, pattern="^(workstation|server|domain_controller|unknown)$"),
+                   device_class: list[str] | None = Query(None),
                    virtual: bool | None = None,
                    usb: str | None = Query(None, pattern="^(blocked|allowed|unknown)$"),
                    updates: str | None = Query(None, pattern="^(security|any|none|unknown)$"),

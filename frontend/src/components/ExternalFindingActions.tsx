@@ -1,17 +1,21 @@
 import { useState, type ReactNode } from "react";
-import { externalApi, type ExtDispute } from "../externalApi";
+import { externalApi, type ExtDispute, type ExtFinding } from "../externalApi";
 import { errMsg, inputCls } from "../lib/externalUi";
+import { HandleFindingDialog } from "./HandleFindingDialog";
 import { Button, Modal } from "./ui";
 
 type ModalKind = "dispute" | "accept";
+/** What the "Handle this finding" dialog shows of the finding. */
+type Handled = Pick<ExtFinding, "id" | "ref" | "title" | "host" | "port" | "severity">;
 
 /**
  * Analyst actions on one attack-surface finding (re-test, dispute, accept risk, re-open), shared by the
  * finding page and the findings list. `run` wraps any call with busy / error / note handling and calls
- * `onDone` afterwards; `modals` renders the Dispute and Accept risk dialogs for the finding `openFor` chose.
+ * `onDone` afterwards; `modals` renders the Dispute and "Handle this finding" (accept the risk or change the severity, until a
+ * date) dialogs for the finding `openFor` chose.
  */
 export function useFindingActions(onDone: () => void) {
-  const [target, setTarget] = useState<{ id: string; modal: ModalKind } | null>(null);
+  const [target, setTarget] = useState<{ id: string; modal: ModalKind; finding?: Handled } | null>(null);
   const [reason, setReason] = useState("");
   const [kind, setKind] = useState<ExtDispute["kind"]>("false_positive");
   const [busy, setBusy] = useState(false);
@@ -49,14 +53,22 @@ export function useFindingActions(onDone: () => void) {
             <Button variant="primary" disabled={busy || reason.trim().length < 10} onClick={() => target && void run(() => externalApi.dispute(target.id, kind, reason), "Dispute submitted for review.")}>Submit</Button></div>
         </div>
       </Modal>
-      <Modal open={target?.modal === "accept"} onClose={close} title="Accept this risk">
-        <div className="space-y-3 text-sm">
-          <label className="block">Reason<textarea rows={3} className={inputCls} value={reason} onChange={(e) => setReason(e.target.value)} /></label>
-          <div className="flex justify-end gap-2"><Button onClick={close}>Cancel</Button>
-            <Button variant="primary" disabled={busy || !reason.trim()} onClick={() => target && void run(() => externalApi.acceptRisk(target.id, reason))}>Accept risk</Button></div>
-        </div>
-      </Modal>
+      {target?.modal === "accept" && target.finding && (
+        <HandleFindingDialog
+          open
+          onClose={close}
+          area="external"
+          severity={target.finding.severity}
+          summary={
+            <>
+              <span className="block truncate text-sm font-medium text-ink">{target.finding.title}</span>
+              <span className="block truncate font-mono text-xs text-ink-3">{target.finding.host}{target.finding.port ? ` · port ${target.finding.port}` : ""}</span>
+            </>
+          }
+          onSubmit={async (body) => { await externalApi.handleFinding(target.id, body); onDone(); }}
+        />
+      )}
     </>
   );
-  return { run, busy, err, note, setNote, modals, openFor: (id: string, modal: ModalKind) => setTarget({ id, modal }) };
+  return { run, busy, err, note, setNote, modals, openFor: (id: string, modal: ModalKind, finding?: Handled) => setTarget({ id, modal, finding }) };
 }

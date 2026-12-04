@@ -110,7 +110,7 @@ export default function EndpointsTab({ range }: TabProps) {
         <KpiTile
           label="Failing posture checks"
           value={k.failing.value}
-          to="/devices"
+          to={href("/devices", { health: "critical,warning" })}
           hint="Devices with at least one failing posture check"
           delta={k.failing.delta}
           days={days}

@@ -4,12 +4,15 @@ import { api } from "../../api";
 import { BarRows, ChartEmpty, ChartTip, DashCard, KpiTile, LegendKeys, ViewLink } from "../../components/dash";
 import SortHeader from "../../components/SortHeader";
 import { ErrorNote, SeverityBadge } from "../../components/ui";
+import { DATA_STORE_TYPES } from "../../lib/typeGroups";
 import { AXIS, bucketLabel, catSegments, dayLabel, GRID, href, sevSegments } from "../../lib/dash";
 import { useApi } from "../../lib/useApi";
 import { SEV_RANK, useSort } from "../../lib/useSort";
 import type { TabProps } from "../Dashboard";
 import { TabSkeleton } from "./Skeleton";
 
+/** SSH, RDP and WinRM: the ports the "Open management ports" tile counts. */
+const MGMT_PORTS = "22,3389,5985,5986";
 const EXPOSED_COLOR = "var(--color-sev-critical)";
 const JEWEL_COLOR = "var(--color-cat-3)";
 
@@ -48,25 +51,25 @@ export default function ExposureTab({ range, account }: TabProps) {
           hint="Show internet-exposed assets"
           delta={k.exposed_assets.delta}
           days={days}
-          segments={catSegments(k.exposed_assets.parts, (p) => exposure({ type: p.types?.length === 1 ? p.types[0] : undefined }))}
+          segments={catSegments(k.exposed_assets.parts, (p) => exposure({ type: p.types?.join(",") }))}
         />
         <KpiTile
           label="Open management ports"
           value={k.mgmt_ports.value}
-          to={exposure({ port: "22" })}
+          to={exposure({ port: MGMT_PORTS, level: "open" })}
           hint="Exposed assets with SSH, RDP or WinRM open to the internet"
           delta={k.mgmt_ports.delta}
           days={days}
-          segments={catSegments(k.mgmt_ports.parts, (p) => exposure({ port: String(p.port) }))}
+          segments={catSegments(k.mgmt_ports.parts, (p) => exposure({ port: (p.ports ?? [p.port]).join(","), level: "open" }))}
         />
         <KpiTile
           label="Exposed data stores"
           value={k.data_stores.value}
-          to={exposure()}
+          to={exposure({ type: DATA_STORE_TYPES.join(",") })}
           hint="Storage, databases and key vaults reachable from the internet"
           delta={k.data_stores.delta}
           days={days}
-          segments={catSegments(k.data_stores.parts, (p) => exposure({ type: p.types?.length === 1 ? p.types[0] : undefined }))}
+          segments={catSegments(k.data_stores.parts, (p) => exposure({ type: p.types?.join(",") }))}
         />
         <KpiTile
           label="Paths to crown jewels"
@@ -75,7 +78,7 @@ export default function ExposureTab({ range, account }: TabProps) {
           hint="Confirmed attack paths ending at sensitive data"
           delta={k.crown_jewels.delta}
           days={days}
-          segments={sevSegments(k.crown_jewels.parts, () => href("/attack-paths", { view: "confirmed" }))}
+          segments={sevSegments(k.crown_jewels.parts, (s) => href("/attack-paths", { view: "confirmed", severity: s }))}
         />
       </div>
 

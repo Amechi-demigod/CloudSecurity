@@ -3,10 +3,13 @@ import { Fragment, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, type ExposureItem } from "../api";
 import AssetDrawer from "../components/AssetDrawer";
-import { Card, Empty, FilterBar, FilterChips, FilterSearch, FilterSelect, NameCell, None, PageHeader, Pill, PillRow, SeverityBadge, Stat, Table, Tag, TextCell, type FilterChip } from "../components/ui";
+import { Card, Empty, FilterBar, FilterChips, FilterCheck, FilterMulti, FilterSearch, FilterSelect, FromDashboardBanner, NameCell, None, PageHeader, Pill, PillRow, SeverityBadge, Stat, Table, Tag, TextCell } from "../components/ui";
 import { PROVIDER_LABEL, TYPE_LABEL } from "../lib/format";
+import { TYPE_FILTER_GROUPS as typeGroups } from "../lib/typeGroups";
 import { useApi } from "../lib/useApi";
+import { useUrlMulti } from "../lib/urlState";
 import { useSort } from "../lib/useSort";
+import { multiChips } from "../lib/multiFilter";
 
 const PORT_NAME: Record<string, string> = {
   "22": "SSH",
@@ -116,33 +119,59 @@ function Detail({ item }: { item: ExposureItem }) {
   );
 }
 
+const CONTROL_OPTIONS = [
+  { value: "private_endpoint", label: "Private endpoint" },
+  { value: "firewall", label: "Firewall rules" },
+  { value: "none", label: "None" },
+];
+const CONTROL_LABEL = Object.fromEntries(CONTROL_OPTIONS.map((o) => [o.value, o.label]));
+const FLAGS = [
+  { key: "sensitive", label: "Holds sensitive data" },
+  { key: "attack_path", label: "On an attack path" },
+  { key: "has_issues", label: "Has open issues" },
+] as const;
+
 export default function Exposure() {
   const [params, setParams] = useSearchParams();
+  const [provider, setProvider] = useUrlMulti("provider");
+  const [subscription, setSubscription] = useUrlMulti("subscription");
+  const [type, setType] = useUrlMulti("type");
+  const [controls, setControls] = useUrlMulti("controls");
   const f = {
-    provider: params.get("provider") ?? "",
-    subscription: params.get("subscription") ?? "",
-    type: params.get("type") ?? "",
     port: params.get("port") ?? "",
     level: params.get("level") ?? "",
+    sensitive: params.get("sensitive") === "1",
+    attack_path: params.get("attack_path") === "1",
+    has_issues: params.get("has_issues") === "1",
   };
-  const set = (k: keyof typeof f) => (v: string) => {
-    const next = new URLSearchParams(params);
-    if (v) next.set(k, v);
-    else next.delete(k);
-    setParams(next, { replace: true });
+  const set = (k: "port" | "level" | (typeof FLAGS)[number]["key"]) => (v: string) => {
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (v) next.set(k, v);
+        else next.delete(k);
+        return next;
+      },
+      { replace: true },
+    );
   };
   const [expanded, setExpanded] = useState<string | null>(null);
   const [asset, setAsset] = useState<string | null>(null);
+  const flagParam = (k: (typeof FLAGS)[number]["key"]) => (f[k] ? "true" : undefined);
   const { data, error, loading } = useApi(
     () =>
       api.exposure({
-        provider: f.provider || undefined,
-        subscription: f.subscription || undefined,
-        type: f.type || undefined,
+        provider: provider.join(",") || undefined,
+        subscription: subscription.join(",") || undefined,
+        type: type.join(",") || undefined,
         port: f.port || undefined,
         level: f.level || undefined,
+        controls: controls.join(",") || undefined,
+        sensitive: flagParam("sensitive"),
+        attack_path: flagParam("attack_path"),
+        has_issues: flagParam("has_issues"),
       }),
-    [f.provider, f.subscription, f.type, f.port, f.level],
+    [provider.join(","), subscription.join(","), type.join(","), f.port, f.level, controls.join(","), f.sensitive, f.attack_path, f.has_issues],
   );
   // Risk: confirmed attack paths weigh most, then prioritized vulnerabilities, then findings.
   const sorted = useSort(
@@ -159,6 +188,11 @@ export default function Exposure() {
   );
   const s = data?.summary;
   const facets = data?.facets;
+  // Cloud only matters when more than one cloud is connected (or a link already filters on it).
+  const showCloud = (facets?.providers.length ?? 0) > 1 || provider.length > 0;
+  const subNames = new Map((data?.items ?? []).filter((i) => i.subscription_name).map((i) => [i.subscription_id ?? "", i.subscription_name ?? ""]));
+  const subOptions = (facets?.subscriptions ?? []).map((value) => ({ value }));
+  const typeOptions = (facets?.types ?? []).map((t) => ({ value: t, label: TYPE_LABEL[t] ?? t }));
 
   return (
     <div>
@@ -176,30 +210,35 @@ export default function Exposure() {
         </div>
       )}
       <Card>
+        <FromDashboardBanner count={data?.items.length} />
         <FilterBar
           count={data ? `${data.items.length} resources` : undefined}
-          moreActive={[f.provider, f.port].filter(Boolean).length}
+          moreActive={[showCloud ? provider.length : 0, f.port, controls.length, f.sensitive, f.attack_path, f.has_issues].filter(Boolean).length}
           more={
             <>
-              <FilterSelect label="Cloud" value={f.provider} onChange={set("provider")} options={[{ value: "", label: "All" }, ...(facets?.providers ?? []).map((p) => ({ value: p, label: PROVIDER_LABEL[p] ?? p }))]} />
-              <FilterSearch value={f.port} onChange={(v) => set("port")(v.replace(/\D/g, "").slice(0, 5))} placeholder="Port, e.g. 22" label="Filter by port" />
+              {showCloud && <FilterMulti label="Cloud" values={provider} onChange={setProvider} options={(facets?.providers ?? []).map((p) => ({ value: p, label: PROVIDER_LABEL[p] ?? p }))} />}
+              <FilterSearch value={f.port} onChange={(v) => set("port")(v.replace(/[^\d,]/g, "").slice(0, 40))} placeholder="Open port, e.g. 22 or 22,3389" label="Filter by open port" />
+              <FilterMulti label="Controls in place" values={controls} onChange={setControls} options={CONTROL_OPTIONS} />
+              {FLAGS.map((x) => (
+                <FilterCheck key={x.key} label={x.label} checked={f[x.key]} onChange={(on) => set(x.key)(on ? "1" : "")} />
+              ))}
             </>
           }
         >
           <FilterSelect label="Who" value={f.level} onChange={set("level")} options={[{ value: "", label: "All" }, { value: "open", label: "Anyone" }, { value: "restricted", label: "Some addresses" }]} />
-          <FilterSelect label="Account" value={f.subscription} onChange={set("subscription")} options={[{ value: "", label: "All" }, ...(facets?.subscriptions ?? []).map((x) => ({ value: x, label: x }))]} />
-          <FilterSelect label="Type" value={f.type} onChange={set("type")} options={[{ value: "", label: "All" }, ...(facets?.types ?? []).map((t) => ({ value: t, label: TYPE_LABEL[t] ?? t }))]} />
+          <FilterMulti label="Account" values={subscription} onChange={setSubscription} options={(facets?.subscriptions ?? []).map((x) => ({ value: x, label: subNames.get(x) ?? x }))} />
+          <FilterMulti label="Type" values={type} onChange={setType} options={typeOptions} groups={typeGroups} />
         </FilterBar>
         <FilterChips
-          chips={
-            [
-              f.level && { label: "Who", value: f.level === "open" ? "Anyone" : "Some addresses", onRemove: () => set("level")("") },
-              f.subscription && { label: "Account", value: f.subscription, onRemove: () => set("subscription")("") },
-              f.type && { label: "Type", value: TYPE_LABEL[f.type] ?? f.type, onRemove: () => set("type")("") },
-              f.provider && { label: "Cloud", value: PROVIDER_LABEL[f.provider] ?? f.provider, onRemove: () => set("provider")("") },
-              f.port && { label: "Port", value: f.port, onRemove: () => set("port")("") },
-            ].filter((c): c is FilterChip => !!c)
-          }
+          chips={[
+            ...(f.level ? [{ label: "Who", value: f.level === "open" ? "Anyone" : "Some addresses", onRemove: () => set("level")("") }] : []),
+            ...multiChips({ label: "Account", values: subscription, options: subOptions, labelOf: (v) => subNames.get(v) ?? v, onChange: setSubscription }),
+            ...multiChips({ label: "Type", values: type, options: typeOptions, labelOf: (v) => TYPE_LABEL[v] ?? v, groups: typeGroups, onChange: setType }),
+            ...multiChips({ label: "Cloud", values: provider, options: facets?.providers.map((value) => ({ value })) ?? [], labelOf: (v) => PROVIDER_LABEL[v] ?? v, onChange: setProvider }),
+            ...(f.port ? [{ label: "Open port", value: f.port, onRemove: () => set("port")("") }] : []),
+            ...multiChips({ label: "Controls", values: controls, options: CONTROL_OPTIONS, labelOf: (v) => CONTROL_LABEL[v] ?? v, onChange: setControls }),
+            ...FLAGS.filter((x) => f[x.key]).map((x) => ({ label: "Only", value: x.label, onRemove: () => set(x.key)("") })),
+          ]}
           onClearAll={() => setParams(new URLSearchParams(), { replace: true })}
         />
           <Table
@@ -219,7 +258,7 @@ export default function Exposure() {
             rowCount={data?.items.length ?? 0}
             noun="resources"
             pageSize={50}
-            filtered={!!(f.provider || f.subscription || f.type || f.port || f.level)}
+            filtered={!!(provider.length || subscription.length || type.length || controls.length || f.port || f.level || f.sensitive || f.attack_path || f.has_issues)}
             onClearFilters={() => setParams(new URLSearchParams(), { replace: true })}
             error={data ? null : error}
             empty={

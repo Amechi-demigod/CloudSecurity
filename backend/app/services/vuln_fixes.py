@@ -607,6 +607,9 @@ def cve_detail(db: Session, cve_id: str, now: datetime | None = None) -> dict[st
                      "assets": len(assets), "asset_names": assets[:20], "network_devices": len(network),
                      "open_findings": len(open_rows)},
         "first_seen": z(first_seen), "days_open": _days(open_first, now) if open_first else None,
+        # how sure the matches are (open ones), and one open row to hand to "Handle this finding" (everywhere)
+        "confidence": {c: sum(1 for v in open_rows if v.confidence == c) for c in ("confirmed", "banner", "inferred")},
+        "handle_vulnerability_id": open_rows[0].id if open_rows else None,
         "fix_due": None if sla is None else {"due_at": z(sla["due_at"]), "basis": sla["basis"],
                                              "overdue_days": sla["overdue_days"], "days_left": sla["days_left"]},
         "guidance": guidance, "devices": affected[:MAX_DEVICES], "devices_total": len(affected),

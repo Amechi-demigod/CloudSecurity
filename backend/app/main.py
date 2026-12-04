@@ -33,6 +33,7 @@ from .api import os_updates as os_updates_api
 from .api import platform_admin as platform_admin_api
 from .api import remote_relay as remote_relay_api
 from .api import remote_sessions as remote_sessions_api
+from .api import risk_overrides as risk_overrides_api
 from .api import table_prefs as table_prefs_api
 from .api import vuln_fixes as vuln_fixes_api
 from .asset_lifecycle import api as it_assets_api
@@ -46,6 +47,7 @@ from .directory.scheduler import DirectoryScheduler
 from .executive import api as executive_api
 from .executive.delivery import ExecReportWorker
 from .external import api as external_api
+from .external import demo as external_demo
 from .external.reputation import api as reputation_api
 from .external.scheduler import ExternalScheduler
 from .geoip.update import GeoipUpdater
@@ -57,6 +59,7 @@ from .security import BodySizeLimitMiddleware, SecurityHeadersMiddleware
 from .services.agent_update_auto import AgentUpdateWorker
 from .services.cloud_lifecycle import CloudPurgeWorker
 from .services.dashboard_snapshots import DashboardSnapshotWorker
+from .services.risk_overrides import RiskOverrideWorker
 from .services.scan_schedule import ScanScheduler
 from .services.simulation import RuntimeSimulator, seed_if_empty
 from .tracking import api as tracking_api
@@ -78,6 +81,7 @@ async def lifespan(app: FastAPI):
             auth.bootstrap_admin(session)
         if s.simulation_mode:
             seed_if_empty(s.seed)
+        external_demo.seed_at_startup()
     app.state.simulator = None
     if s.simulation_mode:
         if s.simulator_enabled:
@@ -136,6 +140,11 @@ async def lifespan(app: FastAPI):
     if s.executive_report_worker_enabled:
         app.state.exec_reports = ExecReportWorker()
         app.state.exec_reports.start()
+    # Ends accepted risks / severity changes whose date passed, with the reminder emails (leader-elected).
+    app.state.risk_overrides = None
+    if s.risk_override_worker_enabled:
+        app.state.risk_overrides = RiskOverrideWorker()
+        app.state.risk_overrides.start()
     # Monthly refresh of the DB-IP location databases for device tracking (leader-elected).
     app.state.geoip_updater = None
     if s.geoip_auto_update:
@@ -172,6 +181,8 @@ async def lifespan(app: FastAPI):
         app.state.compliance_reports.stop()
     if app.state.exec_reports:
         app.state.exec_reports.stop()
+    if app.state.risk_overrides:
+        app.state.risk_overrides.stop()
     if app.state.geoip_updater:
         app.state.geoip_updater.stop()
     if app.state.tracking_alerts:
@@ -288,6 +299,7 @@ def create_app() -> FastAPI:
     app.include_router(collector_api.admin_router, dependencies=assets)  # /api/collectors/*: viewer reads, admin writes
     app.include_router(network_api.router, dependencies=assets)  # /api/network/*: viewer reads, analyst exports, admin writes
     app.include_router(directory_deploy_api.router, dependencies=assets)  # /api/directory/deployments/*
+    app.include_router(risk_overrides_api.router)  # /api/risk-overrides/*: viewer reads, analyst extends / ends
     app.include_router(reputation_api.router)  # /api/external/reputation/*: before the generic external routes
     app.include_router(external_api.router)  # /api/external/*: the Attack surface & pre-ASV module
     app.include_router(external_api.platform_router)  # /api/platform/external/*: approvals and dispute reviews

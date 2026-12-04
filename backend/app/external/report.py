@@ -128,7 +128,10 @@ def render_report(data: dict[str, Any]) -> bytes:
                  f"{v['cvss']:g}", v["result"],
                  (f"{v['exception']['kind'].replace('_', ' ')}: {v['exception']['reason']} "
                   f"(reviewed by {v['exception']['reviewed_by']}: {v['exception']['note']})"
-                  if v["exception"] else (v["reason"] or ""))] for v in vs], size=7.5, colour_col=3)
+                  if v["exception"] else
+                  f"accepted risk until {v['override']['until']}: {v['override']['reason']} (by {v['override']['by']})"
+                  if (v.get("override") or {}).get("kind") == "accept" else (v["reason"] or ""))]
+                for v in vs], size=7.5, colour_col=3)
 
     _heading(lay, "Part 3b. Special notes by component")
     if not data["special_notes"]:
@@ -203,3 +206,37 @@ def render_finding(f: dict[str, Any], *, org_name: str, generated_at: datetime) 
             _bullet(lay, None, r)
     _footer(c, FOOTER)
     return c.render(f"{f['ref']} - {f['title']}", f"{brand} attack surface", generated_at)
+
+
+def render_changes(d: dict[str, Any], *, org_name: str, generated_at: datetime) -> bytes:
+    """What changed in one scan (changes.scan_changes) as a short report."""
+    brand = config.settings.brand_name
+    scan, prev, n = d["scan"], d.get("compared_with"), d["counts"]
+    when = f"{scan['started_at']:%d %b %Y}"
+    c = Canvas()
+    c.rect(0, 0, PAGE_W, 100, pdf.BAND)
+    c.text(MARGIN, 30, f"{brand}  |  Attack surface", 9.5, bold=True, color=(0.75, 0.80, 0.90))
+    c.text(MARGIN, 60, f"What changed on {when}", 18, bold=True, color=(1, 1, 1))
+    sub = f"Compared with the scan on {prev['started_at']:%d %b %Y}" if prev else "First scan: nothing to compare with"
+    c.text(MARGIN, 88, f"{org_name}  |  {sub}  |  generated {generated_at:%Y-%m-%d %H:%M} UTC", 8.5,
+           color=(0.80, 0.84, 0.92))
+    lay = _Layout(c, f"{brand}  |  What changed on {when}  |  {org_name}")
+    lay.y = 114
+    if not d["history_available"]:
+        _para(lay, f"Change details are kept for scans from {d['history_since']} onwards.")
+    else:
+        _table(lay, [("New", 1), ("Fixed", 1), ("Reopened", 1), ("Still open", 1), ("New systems found", 1.3)],
+               [[str(n["new"]), str(n["fixed"]), str(n["reopened"]), str(n["still_open"]), str(n["new_systems"])]],
+               size=10)
+        for key, title in (("new", "New"), ("fixed", "Fixed"), ("reopened", "Reopened")):
+            if not d[key]:
+                continue
+            _heading(lay, f"{title} ({len(d[key])})")
+            _table(lay, [("Finding", 1), ("Severity", 0.6), ("Title", 3), ("Where", 1.6)],
+                   [[r["ref"], r["severity"].title(), r["title"],
+                     r["host"] + (f", port {r['port']}" if r["port"] else "")] for r in d[key]], size=7.5)
+        if d["new_systems"]:
+            _heading(lay, f"New systems found ({len(d['new_systems'])})")
+            _table(lay, [("System", 1)], [[h] for h in d["new_systems"]], size=7.5)
+    _footer(c, FOOTER)
+    return c.render(f"What changed on {when} - {org_name}", f"{brand} attack surface", generated_at)

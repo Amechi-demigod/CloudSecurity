@@ -351,8 +351,9 @@ export function Drawer({ open, onClose, title, children }: { open: boolean; onCl
 export { Table, SelectCell, type Column, type ColumnObject, type TableSelection } from "./table/Table";
 export { DetailDrawer, type DetailRow } from "./table/DetailDrawer";
 export { FilterChips, type FilterChip } from "./table/FilterChips";
+export { FromDashboardBanner } from "./table/FromDashboard";
 export { NameCell, NumCell, None, PillRow, TextCell } from "./table/cells";
-export { FilterBar, FilterSearch, FilterSelect, Pill, Segments, type PillTone } from "./table/filters";
+export { FilterBar, FilterCheck, FilterMulti, FilterSearch, FilterSelect, Pill, Segments, type PillTone } from "./table/filters";
 export { AttentionList, type AttentionItem } from "./table/attention";
 export { MoreMenu, type MenuItem } from "./table/menu";
 

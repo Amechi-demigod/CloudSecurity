@@ -1030,10 +1030,13 @@ def test_dispute_flow_review_audit_and_report_exceptions(client, platform):
 def test_accepting_risk_does_not_clear_a_pre_asv_failure(client):
     _seed_findings()
     fs = {f["check_id"]: f for f in client.get("/api/external/findings").json()}
-    r = client.post(f"/api/external/findings/{fs['tls-tls10']['id']}/accept-risk", json={"reason": "legacy clients"})
+    r = client.post(f"/api/external/findings/{fs['tls-tls10']['id']}/accept-risk", json={
+        "kind": "accept", "reason": "legacy clients", "until": (dt.date.today() + dt.timedelta(days=30)).isoformat()})
     assert r.status_code == 200 and r.json()["status"] == "accepted"
-    assert client.get("/api/external/report/preview").json()["result"] == "fail"
-    assert "external_finding_risk_accepted" in [a.action for a in _audit()]
+    preview = client.get("/api/external/report/preview").json()
+    assert preview["result"] == "fail"
+    assert [v["override"]["reason"] for v in preview["vulnerabilities"] if v["override"]] == ["legacy clients"]
+    assert "risk_override_created" in [a.action for a in _audit()]
 
 
 def _pdf_text(pdf: bytes) -> str:

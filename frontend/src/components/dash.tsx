@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { Segment } from "../lib/dash";
 import { fmtNum } from "../lib/dash";
+import { fromDashboard } from "../lib/multiFilter";
 
 /** Hover / focus tip shown above its child (CSS only, so it also works inside links). */
 export function Tip({ tip, children, className = "" }: { tip: ReactNode; children: ReactNode; className?: string }) {
@@ -53,16 +54,21 @@ export function ChangeChip({ delta, better, unit = "", days }: { delta: number |
 }
 
 /** Thin stacked bar (2px gaps, rounded ends) + a legend naming every part and its count. */
-export function Composition({ segments, legend = true }: { segments: Segment[]; legend?: boolean }) {
+export function Composition({ segments, legend = true, from }: { segments: Segment[]; legend?: boolean; /** Name of the tile: a list opened from a segment says it came from "<from>: <segment>". */ from?: string }) {
   const total = segments.reduce((a, s) => a + s.count, 0);
   if (total === 0) return null;
+  const link = (s: Segment) => (s.to && from ? fromDashboard(s.to, `${from}: ${s.label}`) : s.to);
   return (
     <div>
       <div className="mt-3 flex h-2 gap-[2px]">
         {segments.map((s) => (
           <span key={s.key} className="flex min-w-[3px]" style={{ flex: s.count }}>
             <Tip tip={`${s.label}: ${s.count} (${Math.round((100 * s.count) / total)}%)`} className="flex w-full">
-              <span className="block h-2 w-full rounded-[3px]" style={{ background: s.color }} />
+              {s.to ? (
+                <Link to={link(s) ?? s.to} aria-label={`Show ${s.label.toLowerCase()} (${s.count})`} className="block h-2 w-full rounded-[3px] focus:outline-none focus-visible:ring-2 focus-visible:ring-accent" style={{ background: s.color }} />
+              ) : (
+                <span className="block h-2 w-full rounded-[3px]" style={{ background: s.color }} />
+              )}
             </Tip>
           </span>
         ))}
@@ -79,7 +85,7 @@ export function Composition({ segments, legend = true }: { segments: Segment[]; 
             return (
               <li key={s.key}>
                 {s.to ? (
-                  <Link to={s.to} className="rounded hover:text-ink hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-accent" title={`Show ${s.label.toLowerCase()} (${s.count})`}>
+                  <Link to={link(s) ?? s.to} className="rounded hover:text-ink hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-accent" title={`Show ${s.label.toLowerCase()} (${s.count})`}>
                     {body}
                   </Link>
                 ) : (
@@ -133,7 +139,7 @@ export function KpiTile({
       </div>
       <div className="mt-2">
         {to ? (
-          <Link to={to} title={hint ?? `Show ${label.toLowerCase()}`} className="group inline-flex items-center gap-1 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">
+          <Link to={fromDashboard(to, label)} title={hint ?? `Show ${label.toLowerCase()}`} className="group inline-flex items-center gap-1 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">
             {val}
             <ChevronRight aria-hidden className="h-4 w-4 text-ink-3 opacity-0 transition group-hover:opacity-100 group-focus-visible:opacity-100" />
           </Link>
@@ -141,7 +147,7 @@ export function KpiTile({
           val
         )}
       </div>
-      {segments && segments.length > 0 && <Composition segments={segments} />}
+      {segments && segments.length > 0 && <Composition segments={segments} from={label} />}
       {footer && <div className="mt-3 text-xs text-ink-2">{footer}</div>}
     </section>
   );
@@ -198,11 +204,14 @@ export function BarRows({
   max,
   labelWidth = "7.5rem",
   suffix = "",
+  from,
 }: {
   rows: { key: string; label: ReactNode; segments: Segment[]; total?: number; to?: string; hint?: string; extra?: ReactNode; valueLabel?: ReactNode }[];
   max?: number;
   labelWidth?: string;
   suffix?: string;
+  /** Name of the card, for rows whose label is not plain text: the list opened from a row says "From the dashboard: <from>". */
+  from?: string;
 }) {
   const top = max ?? Math.max(1, ...rows.map((r) => r.total ?? r.segments.reduce((a, s) => a + s.count, 0)));
   return (
@@ -235,7 +244,7 @@ export function BarRows({
         return (
           <li key={r.key}>
             {r.to ? (
-              <Link to={r.to} title={r.hint} className={`${cls} transition hover:bg-surface-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent`}>
+              <Link to={fromDashboard(r.to, typeof r.label === "string" ? r.label : (from ?? ""))} title={r.hint} className={`${cls} transition hover:bg-surface-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent`}>
                 {inner}
               </Link>
             ) : (
