@@ -32,6 +32,7 @@ function CityMap({ cities, tileUrl, selected, onSelect }: {
     const m = L.map(el.current, { zoomControl: true, attributionControl: true, scrollWheelZoom: false, worldCopyJump: true });
     L.tileLayer(tileUrl, {
       maxZoom: 18,
+      referrerPolicy: "strict-origin-when-cross-origin", // site sends no Referer; OSM refuses tiles without one (origin only, no path)
       attribution:
         '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors'
         + ' · IP geolocation by <a href="https://db-ip.com" target="_blank" rel="noopener noreferrer">DB-IP</a>',

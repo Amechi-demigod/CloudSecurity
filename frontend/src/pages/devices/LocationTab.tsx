@@ -34,6 +34,7 @@ function AreaMap({ lat, lon, radiusKm, tileUrl }: { lat: number; lon: number; ra
     map.fitBounds(area, { padding: [20, 20] });
     L.tileLayer(tileUrl, {
       maxZoom: 18,
+      referrerPolicy: "strict-origin-when-cross-origin", // site sends no Referer; OSM refuses tiles without one (origin only, no path)
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors',
     }).addTo(map);
     L.circle([lat, lon], {
@@ -69,6 +70,7 @@ export function LocationTab({ deviceId, loc, error, reload, active }: {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [histView, setHistView] = useState<"places" | "alerts" | "all">("places");
 
   if (!loc) return error ? <div role="alert" className="text-sm text-sev-critical">{error}</div> : null;
   if (!loc.enabled) {
@@ -84,6 +86,8 @@ export function LocationTab({ deviceId, loc, error, reload, active }: {
   }
   const c = loc.current;
   const full = loc.detail === "full";
+  const alertCount = loc.history.filter((e) => e.alert).length;
+  const shown = loc.history.filter((e) => (histView === "all" ? true : histView === "alerts" ? e.alert : !e.alert));
 
   async function locate() {
     setBusy(true);
@@ -148,10 +152,25 @@ export function LocationTab({ deviceId, loc, error, reload, active }: {
           )}
         </Card>
         <Card title="Location history">
+          <div role="group" aria-label="History view" className="mb-3 inline-flex overflow-hidden rounded border border-line text-sm">
+            {([["places", "Places"], ["alerts", `Alerts (${alertCount})`], ["all", "All"]] as const).map(([v, label]) => (
+              <button key={v} type="button" aria-pressed={histView === v} onClick={() => setHistView(v)}
+                className={`px-3 py-1.5 ${histView === v ? "bg-accent text-white" : "text-ink-2 hover:bg-surface-2"}`}>
+                {label}
+              </button>
+            ))}
+          </div>
           <p className="mb-2 text-xs text-ink-3">Last {loc.days} days · kept {loc.retention_days} days</p>
-          {loc.history.length === 0 ? <p className="text-sm text-ink-3">No changes yet.</p> : (
+          {shown.length === 0 ? (
+            <div className="text-sm text-ink-3">
+              <p>{histView === "alerts" ? `No alerts in the last ${loc.days} days.` : `No moves in the last ${loc.days} days.`}</p>
+              {histView !== "alerts" && c && c.available && (c.city || c.country) && (
+                <p className="mt-1">In {[c.city, c.country].filter(Boolean).join(", ")} the whole time.</p>
+              )}
+            </div>
+          ) : (
             <ul className="space-y-2 text-sm">
-              {loc.history.map((e) => (
+              {shown.map((e) => (
                 <li key={`${e.at}-${e.kind}`} className="flex justify-between gap-3">
                   <span>{e.alert && <Tag tone="warn">Alert</Tag>} {eventText(e)}</span>
                   <span className="shrink-0 text-xs text-ink-3">{fmtInZone(e.at, loc.timezone)}</span>

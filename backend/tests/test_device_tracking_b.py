@@ -430,15 +430,17 @@ def test_agent_stopped_once_per_gap(admin, device, seen_ip):  # noqa: F811
     configure(admin, alert_agent_stopped=True)
     last = poll_every_minute(did, NOW, 8)
     assert tick(last + timedelta(hours=1)) == {}  # silent for 1 h only
-    assert tick(last + timedelta(hours=3)) == {"default": {"not_seen": 0, "agent_stopped": 1}}
-    assert tick(last + timedelta(hours=9)) == {}  # same gap: once
+    assert tick(last + timedelta(hours=3)) == {}  # an overnight sleep is not a stopped agent
+    assert tick(last + timedelta(hours=23)) == {}
+    assert tick(last + timedelta(hours=25)) == {"default": {"not_seen": 0, "agent_stopped": 1}}
+    assert tick(last + timedelta(hours=33)) == {}  # same gap: once
     ev = tracking_events(did, "agent_stopped")
     assert len(ev) == 1 and ev[0].title == "LAPTOP-001: the agent stopped reporting"
     assert len(notifications("agent_stopped")) == 1
     # Back, polling again, silent again: a new gap.
-    again = poll_every_minute(did, last + timedelta(days=1), 8)
-    assert tick(again + timedelta(hours=1)) == {}
-    assert tick(again + timedelta(hours=3))["default"]["agent_stopped"] == 1
+    again = poll_every_minute(did, last + timedelta(days=2), 8)
+    assert tick(again + timedelta(hours=3)) == {}
+    assert tick(again + timedelta(hours=25))["default"]["agent_stopped"] == 1
 
 
 def test_agent_stopped_needs_regular_polling_and_toggle(admin, device, seen_ip):  # noqa: F811
