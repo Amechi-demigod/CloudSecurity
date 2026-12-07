@@ -274,7 +274,7 @@ def servers_takeover(ctx: Ctx) -> Theme | None:
                     "the unsupported software is replaced. Sentrigis re-checks automatically and the next report shows the result."),
         sources=[_src_cloud(ctx), _src_agent(ctx), _src_feeds(ctx)], found_by=["Cloud settings", "Agent", "Flaw feeds"],
         effort="Hours, then days", chain=chain, chain_caption=f"HOW AN ATTACK WOULD RUN · {cand[hit[0]]['name']}",
-        items=items, untracked=False)
+        items=items, untracked=False, row_cap=5)
 
 
 # ----------------------------------------------------------------------------- exploited flaws, the shortlist

@@ -106,6 +106,7 @@ class Theme:
     # What `items` and `fixed` count when that is not `affected` (flaws, findings): shown as "Now" on the changes page.
     measure: int | None = None
     measure_noun: str = ""
+    row_cap: int | None = None  # fewer evidence rows when the page also carries a diagram
 
 
 ThemeFn = Callable[["Ctx"], Theme | None]
@@ -278,6 +279,7 @@ def finish(ctx: Ctx, t: Theme) -> dict[str, Any]:
     dated = [i.first_seen for i in t.items if i.first_seen is not None]
     oldest = min(dated) if dated else None
     owner = owner_summary(t.items)
+    cap = t.row_cap or ROWS_MAX
     return {
         "key": t.key, "severity": t.severity, "title": t.title, "areas": t.areas,
         "affected": {"count": t.affected, "noun": t.noun},
@@ -287,8 +289,8 @@ def finish(ctx: Ctx, t: Theme) -> dict[str, Any]:
         "open_since_label": day(oldest) if oldest else None,
         "open_days": (ctx.now - oldest).days if oldest else None,
         "owner": owner, "since_last": since_last(ctx, t), "lead": t.lead, "summary": t.summary, "short": t.short,
-        "evidence": {"caption": t.rows_caption, "columns": t.columns, "widths": t.col_widths, "rows": t.rows[:ROWS_MAX],
-                     "total": max(t.total_rows, len(t.rows)), "more": max(0, max(t.total_rows, len(t.rows)) - ROWS_MAX)},
+        "evidence": {"caption": t.rows_caption, "columns": t.columns, "widths": t.col_widths, "rows": t.rows[:cap],
+                     "total": max(t.total_rows, len(t.rows)), "more": max(0, max(t.total_rows, len(t.rows)) - cap)},
         "numbers": t.numbers, "chain": t.chain, "chain_caption": t.chain_caption, "impact": t.impact,
         "extra": {"title": t.extra_title, "text": t.extra_text} if t.extra_text else None,
         "plan": [{"when": s["when"], "text": s["text"], "effort": s.get("effort", ""), "owner": owner["name"]}

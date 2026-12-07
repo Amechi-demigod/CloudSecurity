@@ -112,7 +112,7 @@ and high items with their owner, and accepted risks that expired recently (`risk
 
 ### Limits and guards
 
-At most 8 evidence rows per theme page (the page says "N more in the console"), at most 40 actions in the fix plan, at most
+At most 8 evidence rows per theme page, 5 on the takeover page which also carries a diagram (the page says "N more in the console"), at most 40 actions in the fix plan, at most
 30 pages in the PDF, at most 2 PDFs rendered at once (a third waits up to 45 seconds). A Full PDF larger than
 `COMPLIANCE_REPORT_MAX_BYTES` is not emailed. While rendering, only files under `app/reports` can be loaded (no network).
 
