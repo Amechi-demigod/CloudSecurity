@@ -125,3 +125,57 @@ def app_runtimes(cfg: dict[str, Any]) -> list[tuple[str, str]]:
 
 def eol_runtimes(cfg: dict[str, Any], today: date | None = None) -> list[dict[str, Any]]:
     return [ev for stack, ver in app_runtimes(cfg) if (ev := eol_check(stack, ver, today))]
+
+
+# ----------------------------------------------------------------------------- operating systems
+# End of vendor (standard or extended where the vendor sells none for free) support of operating systems that
+# servers and computers still run, as published on https://endoflife.date. Used by the Full executive report to say
+# "Windows Server 2012 R2 is past end of support"; it is a bundled table like the runtimes above, refresh it when
+# a new version reaches end of support. A version that is not listed is simply not judged.
+# (family, regex on "os name + version", label, end-of-support date)
+_OS_EOL: tuple[tuple[str, str, str, str], ...] = (
+    ("windows-server", r"windows server\s*2003", "Windows Server 2003", "2015-07-14"),
+    ("windows-server", r"windows server\s*2008(?!\s*r2)", "Windows Server 2008", "2020-01-14"),
+    ("windows-server", r"windows server\s*2008\s*r2", "Windows Server 2008 R2", "2020-01-14"),
+    ("windows-server", r"windows server\s*2012(?!\s*r2)", "Windows Server 2012", "2023-10-10"),
+    ("windows-server", r"windows server\s*2012\s*r2", "Windows Server 2012 R2", "2023-10-10"),
+    ("windows-server", r"windows server\s*2016", "Windows Server 2016", "2027-01-12"),
+    ("windows-server", r"windows server\s*2019", "Windows Server 2019", "2029-01-09"),
+    ("windows", r"windows\s*xp", "Windows XP", "2014-04-08"),
+    ("windows", r"windows\s*7\b", "Windows 7", "2020-01-14"),
+    ("windows", r"windows\s*8(\.1)?\b", "Windows 8.1", "2023-01-10"),
+    ("windows", r"windows\s*10\b", "Windows 10", "2025-10-14"),
+    ("ubuntu", r"ubuntu\D{0,3}14\.04", "Ubuntu 14.04", "2019-04-25"),
+    ("ubuntu", r"ubuntu\D{0,3}16\.04", "Ubuntu 16.04", "2021-04-30"),
+    ("ubuntu", r"ubuntu\D{0,3}18\.04", "Ubuntu 18.04", "2023-05-31"),
+    ("ubuntu", r"ubuntu\D{0,3}20\.04", "Ubuntu 20.04", "2025-05-31"),
+    ("debian", r"debian\D{0,3}(?:gnu/linux\D{0,3})?9\b", "Debian 9", "2022-06-30"),
+    ("debian", r"debian\D{0,3}(?:gnu/linux\D{0,3})?10\b", "Debian 10", "2024-06-30"),
+    ("debian", r"debian\D{0,3}(?:gnu/linux\D{0,3})?11\b", "Debian 11", "2026-08-31"),
+    ("centos", r"centos\D{0,12}6\b", "CentOS 6", "2020-11-30"),
+    ("centos", r"centos\D{0,12}7\b", "CentOS 7", "2024-06-30"),
+    ("centos", r"centos\D{0,12}8\b", "CentOS 8", "2021-12-31"),
+    ("rhel", r"(?:red hat|rhel)\D{0,20}6\b", "Red Hat Enterprise Linux 6", "2020-11-30"),
+    ("rhel", r"(?:red hat|rhel)\D{0,20}7\b", "Red Hat Enterprise Linux 7", "2024-06-30"),
+    ("amazon-linux", r"amazon linux(?:\s*ami)?\s*(?:release\s*)?(?:20\d\d|1\b)", "Amazon Linux 1", "2023-12-31"),
+    ("amazon-linux", r"amazon linux\s*2\b(?!\d)", "Amazon Linux 2", "2026-06-30"),
+)
+
+
+def os_eol_date(os_name: str | None, os_version: str | None = None) -> dict[str, Any] | None:
+    """{"os", "eol_date", "family", "source"} for an operating system the table knows, whatever its date."""
+    text = f"{os_name or ''} {os_version or ''}".lower().strip()
+    if not text:
+        return None
+    for family, pattern, label, eol in _OS_EOL:
+        if re.search(pattern, text):
+            return {"os": label, "eol_date": eol, "family": family, "source": "endoflife.date"}
+    return None
+
+
+def os_eol_check(os_name: str | None, os_version: str | None = None, today: date | None = None) -> dict[str, Any] | None:
+    """Evidence dict if the operating system is past its end of support, else None."""
+    ev = os_eol_date(os_name, os_version)
+    if ev is None or date.fromisoformat(ev["eol_date"]) > (today or date.today()):
+        return None
+    return ev

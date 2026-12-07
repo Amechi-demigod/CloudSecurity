@@ -10,10 +10,13 @@ import {
   executiveApi,
   PERIODS,
   PERIOD_NAME,
+  VERSIONS,
   WEEKDAYS,
   type ExecutiveReport,
+  type FullReport,
   type Recipient,
   type ReportPeriod,
+  type ReportVersion,
   type Subscription,
   type SubscriptionBody,
 } from "../executiveApi";
@@ -148,6 +151,117 @@ function ReportView({ r }: { r: ExecutiveReport }) {
   );
 }
 
+// ----------------------------------------------------------------------------- Full version
+/** The Full report on screen: what it contains and the themes it found. The report itself is the PDF (up to 22 A4 pages). */
+function FullView({ r }: { r: FullReport }) {
+  const crit = r.severity_count.critical ?? 0;
+  const high = r.severity_count.high ?? 0;
+  const med = r.severity_count.medium ?? 0;
+  return (
+    <div className="grid gap-4 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+      <Card title="What the Full report contains" actions={<span className="text-xs text-ink-3">{r.organization} · {r.period.label}</span>}>
+        <ol>
+          {r.sections.map((s, i) => (
+            <li key={s.title} className="grid grid-cols-[1.5rem_1fr_auto] items-baseline gap-2 border-t border-line py-2 text-sm first:border-t-0">
+              <span className="text-ink-3">{i + 1}</span>
+              <span>
+                <span className="font-semibold text-ink">{s.title}</span>
+                {s.note && <span className="text-ink-2">: {s.note}</span>}
+                {s.severity && (
+                  <span className="ml-2 inline-flex flex-wrap gap-1 align-middle">
+                    {crit > 0 && <Pill tone="critical">{crit} critical</Pill>}
+                    {high > 0 && <Pill tone="high">{high} high</Pill>}
+                    {med > 0 && <Pill tone="medium">{med} medium</Pill>}
+                  </span>
+                )}
+              </span>
+              <span className="whitespace-nowrap text-ink-3">{s.from === s.to ? `p. ${s.from}` : `p. ${s.from}-${s.to}`}</span>
+            </li>
+          ))}
+        </ol>
+        <p className="mt-3 text-xs text-ink-3">
+          Sections and themes appear only for the modules this organisation has, and only when the data finds something. Page numbers are an estimate; the PDF has the exact ones.
+        </p>
+      </Card>
+
+      <div className="flex flex-col gap-4">
+        <Card title="Themes found">
+          {r.themes.length === 0 ? (
+            <p className="text-sm text-ink-2">No theme was found: the rules did not find a serious combination in your data.</p>
+          ) : (
+            <ul className="space-y-2">
+              {r.themes.map((t) => (
+                <li key={t.id} className="text-sm">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Pill tone={SEV_TONE[t.severity] ?? "neutral"}>{t.id}</Pill>
+                    <span className="font-medium text-ink">{t.title}</span>
+                  </div>
+                  <div className="mt-0.5 pl-1 text-xs text-ink-3">
+                    Owner: {t.owner.name} · Since last: {t.since_last.text}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+        <Card title="Sharing the Full report">
+          <p className="text-sm text-ink-2">
+            The Full report names servers, addresses and accounts. It is marked Confidential on every page. Everyone with console access can download it. A scheduled report attaches the version chosen for it to every recipient on that schedule.
+          </p>
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+function FullPane({ period, onPages }: { period: ReportPeriod; onPages: (n: number | null) => void }) {
+  const full = useApi(() => executiveApi.fullReport(period), [period]);
+  const pages = full.data?.pages_estimate ?? null;
+  useEffect(() => onPages(pages), [pages, onPages]);
+  return (
+    <>
+      <ErrorNote error={full.error} />
+      {full.loading && !full.data ? <p className="text-sm text-ink-3">Preparing the report…</p> : full.data && <FullView r={full.data} />}
+    </>
+  );
+}
+
+function SummaryPane({ period }: { period: ReportPeriod }) {
+  const report = useApi(() => executiveApi.report(period), [period]);
+  return (
+    <>
+      <ErrorNote error={report.error} />
+      {report.loading && !report.data ? <p className="text-sm text-ink-3">Preparing the report…</p> : report.data && <ReportView r={report.data} />}
+    </>
+  );
+}
+
+/** Summary / Full, styled like the List / Map switch of Computers & servers. */
+function VersionSwitch({ value, onChange, fullPages }: { value: ReportVersion; onChange: (v: ReportVersion) => void; fullPages: number | null }) {
+  const label = (v: ReportVersion) => (v === "summary" ? "Summary · 2-3 pages" : fullPages ? `Full · about ${fullPages} pages` : "Full · about 12-22 pages");
+  return (
+    <div role="group" aria-label="Report version" className="flex overflow-hidden rounded border border-line text-sm">
+      {VERSIONS.map((v) => (
+        <button key={v.value} type="button" aria-pressed={value === v.value} onClick={() => onChange(v.value)} className={`px-3 py-1.5 ${value === v.value ? "bg-accent text-white" : "text-ink-2 hover:bg-surface-2"}`}>
+          {label(v.value)}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function VersionSelect({ id, value, onChange }: { id: string; value: ReportVersion; onChange: (v: ReportVersion) => void }) {
+  return (
+    <label className="text-sm" htmlFor={id}>
+      <span className="mb-1 block font-medium text-ink-2">Version</span>
+      <select id={id} className="w-full rounded border border-line bg-surface-2 px-2 py-1.5 text-sm" value={value} onChange={(e) => onChange(e.target.value as ReportVersion)}>
+        <option value="summary">Summary (2-3 pages)</option>
+        <option value="full">Full (detailed, about 12-22 pages)</option>
+      </select>
+    </label>
+  );
+}
+
 // ----------------------------------------------------------------------------- scheduled reports
 const hourOptions = Array.from({ length: 24 }, (_, i) => ({ v: i, label: `${String(i).padStart(2, "0")}:00 UTC` }));
 const when = (s: Pick<Subscription, "frequency" | "day" | "hour">) => {
@@ -158,7 +272,7 @@ const when = (s: Pick<Subscription, "frequency" | "day" | "hour">) => {
 };
 
 function NewReportDialog({ open, onClose, onSaved }: { open: boolean; onClose: () => void; onSaved: () => void }) {
-  const [form, setForm] = useState<SubscriptionBody>({ name: "Board report", enabled: true, frequency: "monthly", day: 1, hour: 6 });
+  const [form, setForm] = useState<SubscriptionBody>({ name: "Board report", enabled: true, frequency: "monthly", day: 1, hour: 6, version: "summary" });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -186,7 +300,10 @@ function NewReportDialog({ open, onClose, onSaved }: { open: boolean; onClose: (
         <ErrorNote error={error} />
         <Field label="Name" id="er-name" required maxLength={128} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
         <FrequencyPicker value={form} onChange={(v) => setForm({ ...form, ...v })} />
-        <p className="text-xs text-ink-3">You add the people who receive it after the report is created.</p>
+        <div className="max-w-xs">
+          <VersionSelect id="er-new-version" value={form.version} onChange={(v) => setForm({ ...form, version: v })} />
+        </div>
+        <p className="text-xs text-ink-3">The version you choose is attached for every recipient. You add the people who receive it after the report is created.</p>
         <div className="flex justify-end gap-2 pt-2">
           <Button onClick={onClose}>Cancel</Button>
           <Button type="submit" variant="primary" disabled={busy || !form.name.trim()}>
@@ -400,7 +517,7 @@ function ScheduledReports() {
                   <div>
                     <div className="text-sm font-semibold text-ink">{raw.name}</div>
                     <div className="text-xs text-ink-3">
-                      {when(s)} · {raw.last_run_at ? `last sent ${fmtAgo(raw.last_run_at)}` : "never sent"}
+                      {when(s)} · {s.version === "full" ? "Full report" : "Summary"} · {raw.last_run_at ? `last sent ${fmtAgo(raw.last_run_at)}` : "never sent"}
                       {raw.last_status && raw.last_status !== "sent" && <span className="text-sev-high" title={raw.last_error ?? undefined}> · last send {raw.last_status}</span>}
                     </div>
                   </div>
@@ -420,8 +537,9 @@ function ScheduledReports() {
                     <Button variant="danger" onClick={() => { if (window.confirm(`Delete "${raw.name}" and its recipient list?`)) void act(() => executiveApi.remove(raw.id)); }}>Delete</Button>
                   </div>
                 </div>
-                <div className="mt-3 max-w-xl">
+                <div className="mt-3 grid max-w-3xl gap-2 sm:grid-cols-[minmax(0,3fr)_minmax(0,1.4fr)]">
                   <FrequencyPicker value={s} onChange={(v) => setField(raw, v)} />
+                  <VersionSelect id={`ver-${raw.id}`} value={s.version} onChange={(v) => setField(raw, { version: v })} />
                 </div>
                 <Recipients sub={raw} admins={data?.admins ?? []} max={data?.max_recipients ?? 25} onChanged={reload} />
               </div>
@@ -439,31 +557,34 @@ function ScheduledReports() {
 export default function ExecutiveReportPage() {
   const { can } = useAuth();
   const [period, setPeriod] = useUrlState("period", "monthly");
+  const [version, setVersion] = useUrlState("version", "summary");
   const p = (PERIODS.some((x) => x.value === period) ? period : "monthly") as ReportPeriod;
-  const report = useApi(() => executiveApi.report(p), [p]);
-  const data = report.data;
+  const v: ReportVersion = version === "full" ? "full" : "summary";
+  const [fullPages, setFullPages] = useState<number | null>(null);
 
   return (
     <div className="mx-auto max-w-[1100px]">
       <PageHeader
         title="Executive report"
-        subtitle="A five-minute summary of your whole environment, in plain words."
+        subtitle={v === "full" ? "Your security position in plain words, with the evidence behind it." : "A five-minute summary of your whole environment, in plain words."}
         actions={
           <div data-print="hide" className="flex flex-wrap items-center gap-2">
+            <VersionSwitch value={v} onChange={(x) => setVersion(x)} fullPages={fullPages} />
             <Segments label="Period" value={p} onChange={setPeriod} options={PERIODS} />
-            <a href={executiveApi.pdfUrl(p)} className="inline-flex items-center gap-1.5 rounded border border-line bg-surface-2 px-3 py-1.5 text-sm font-medium text-ink hover:bg-line" title="The same PDF the scheduled emails attach">
+            <a href={executiveApi.pdfUrl(p, v)} className="inline-flex items-center gap-1.5 rounded border border-line bg-surface-2 px-3 py-1.5 text-sm font-medium text-ink hover:bg-line" title="The same PDF the scheduled emails attach">
               <Download aria-hidden className="h-3.5 w-3.5" />
               Download PDF
             </a>
-            <button type="button" onClick={() => window.print()} className="inline-flex items-center gap-1.5 rounded border border-line bg-surface-2 px-3 py-1.5 text-sm font-medium text-ink hover:bg-line">
-              <Printer aria-hidden className="h-3.5 w-3.5" />
-              Print
-            </button>
+            {v === "summary" && (
+              <button type="button" onClick={() => window.print()} className="inline-flex items-center gap-1.5 rounded border border-line bg-surface-2 px-3 py-1.5 text-sm font-medium text-ink hover:bg-line">
+                <Printer aria-hidden className="h-3.5 w-3.5" />
+                Print
+              </button>
+            )}
           </div>
         }
       />
-      <ErrorNote error={report.error} />
-      {report.loading && !data ? <p className="text-sm text-ink-3">Preparing the report…</p> : data && <ReportView r={data} />}
+      {v === "full" ? <FullPane period={p} onPages={setFullPages} /> : <SummaryPane period={p} />}
       {can("admin") && (
         <div data-print="hide">
           <ScheduledReports />

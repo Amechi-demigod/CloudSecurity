@@ -17,6 +17,7 @@ from ..models import new_id, utcnow
 from ..tenancy import TenantMixin
 
 FREQUENCIES = ("daily", "weekly", "monthly", "quarterly")
+VERSIONS = ("summary", "full")
 
 
 class ExecReportSubscription(TenantMixin, Base):
@@ -30,6 +31,8 @@ class ExecReportSubscription(TenantMixin, Base):
     # daily: unused. Sent at `hour` UTC.
     day: Mapped[int] = mapped_column(Integer, default=1)
     hour: Mapped[int] = mapped_column(Integer, default=6)
+    # summary (the 2-3 page report) | full (the detailed report, app/reports); attached for every recipient.
+    version: Mapped[str] = mapped_column(String(8), default="summary", server_default="summary")
     next_run_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
     last_run_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     last_status: Mapped[str | None] = mapped_column(String(16), nullable=True)  # sent | partial | failed

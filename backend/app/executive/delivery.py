@@ -26,6 +26,8 @@ from ..auth import audit
 from ..locks import LeaderLock
 from ..models import OrganizationMembership, User, utcnow
 from ..notifications.channels import _clip, _header_safe
+from ..reports import build as full_build
+from ..reports import render as full_render
 from . import data, pdf
 from .models import ExecReportRecipient, ExecReportSubscription
 
@@ -138,10 +140,12 @@ def render_email(*, org: str, report: dict, name: str, link: str | None, unsub: 
     period = report["period"]
     subject = _clip(f"{period['name']} security report for {org}", 200)
     head = report["headline"]["text"]
-    top = [t["title"] for t in report["top_risks"][:3]]
+    # the Summary lists its top risks; the Full report lists its most severe themes
+    top = [t["title"] for t in (report.get("top_risks") or report.get("themes") or [])[:3]]
     greet = f"Hello {_header_safe(recipient)}," if recipient else "Hello,"
     text = "\n".join([greet, "", f"The {period['name'].lower()} security report for {org} covering "
-                      f"{period['label']} is attached (PDF).", "", head, "",
+                      f"{period['label']} is attached "
+                      f"(PDF{', full version' if report.get('version') == 'full' else ''}).", "", head, "",
                       *(["Biggest risks:", *[f"- {t}" for t in top], ""] if top else []),
                       *([f"Open in {brand}: {link}", ""] if link else []), "--", brand,
                       "This report is confidential. You receive it because an administrator of your organisation "
@@ -198,8 +202,16 @@ def send_subscription(db: Session, sub: ExecReportSubscription, *, now: datetime
         out.errors.append("no platform mail server configured (PLATFORM_SMTP_HOST)")
     else:
         try:
-            report = data.build(db, sub.frequency, now)
-            blob = pdf.render(report)
+            if sub.version == "full":
+                report = full_build.build(db, sub.frequency, now)
+                blob = full_render.pdf(report)
+            else:
+                report = data.build(db, sub.frequency, now)
+                blob = pdf.render(report)
+        except full_render.PdfUnavailable:
+            log.error("executive report %s: the PDF engine (WeasyPrint) is not available", sub.id)
+            report, blob = {}, b""
+            out.errors.append("the PDF engine for the Full report is not available on this server")
         except Exception:
             log.exception("building executive report %s failed", sub.id)
             report, blob = {}, b""
@@ -210,7 +222,7 @@ def send_subscription(db: Session, sub: ExecReportSubscription, *, now: datetime
         elif blob:
             base = (config.settings.public_base_url or "").rstrip("/")
             org_id = tenancy.require_org(db)
-            fname = f"executive-report-{now:%Y%m%d}.pdf"
+            fname = f"executive-report-{'full-' if sub.version == 'full' else ''}{now:%Y%m%d}.pdf"
             for t in targets:
                 subject, text, body = render_email(
                     org=report["organization"], report=report, name=sub.name, recipient=t.name,
@@ -234,7 +246,8 @@ def send_subscription(db: Session, sub: ExecReportSubscription, *, now: datetime
         sub.next_run_at = next_run(sub.frequency, sub.day, sub.hour, now)
     audit(db, "exec_report_sent" if out.sent else "exec_report_failed", actor=actor,
           actor_email=None if actor else "system", target=f"exec-report:{sub.id}", trigger=trigger,
-          frequency=sub.frequency, recipients=out.sent, status=out.status, size_bytes=out.size, errors=out.errors[:5])
+          frequency=sub.frequency, version=sub.version, recipients=out.sent, status=out.status, size_bytes=out.size,
+          errors=out.errors[:5])
     db.commit()
     return out
 

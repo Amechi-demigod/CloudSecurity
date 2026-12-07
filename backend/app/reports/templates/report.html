@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Executive report (Full) - {{ r.organization }}</title>
+<style>{{ css }}</style>
+</head>
+<body data-hdr-left="{{ r.brand }} · Executive report · {{ r.organization }}" data-hdr-right="{{ r.period.label }}" data-ftr-left="Confidential · Generated {{ r.data_as_of }} from {{ r.brand }} data · {{ r.report_id }}">
+
+{% macro cellhtml(c) -%}
+<span class="{{ 'mono ' if c.mono }}{{ 'b ' if c.bold }}{{ 'tone-' ~ c.tone if c.tone }}">{{ c.text }}</span>{% if c.sub %}<br><span class="sub{{ ' mono' if c.mono }}">{{ c.sub }}</span>{% endif %}
+{%- endmacro %}
+{% macro sevpill(sev) -%}<span class="pill sev-{{ sev }}">{{ sev|capitalize }}</span>{%- endmacro %}
+{% macro delta_text(h) -%}
+{%- if h.delta is none -%}No earlier score to compare with yet
+{%- elif h.direction == 'same' -%}Unchanged from {{ r.period.compared_with }}
+{%- else -%}{{ '▼' if h.direction == 'better' else '▲' }} {{ h.delta|abs|round|int }} {{ 'better' if h.direction == 'better' else 'worse' }} than {{ r.period.compared_with }}{%- endif -%}
+{%- endmacro %}
+
+{# ------------------------------------------------------------------ 1 cover #}
+<section class="cover" id="sec-cover">
+  <div class="brand"><svg width="30" height="34" viewBox="0 0 30 34" fill="none"><path d="M15 1 28 6v10c0 8-5.6 14.2-13 17C7.6 30.2 2 24 2 16V6l13-5Z" stroke="#7fa2ff" stroke-width="2.4"/><path d="M15 9v15M9 14h12" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"/></svg>{{ r.brand }}</div>
+  <div class="mid">
+    <div class="eyebrow">Executive report · Full version</div>
+    <h1>Security position<br>and fix plan</h1>
+    <div class="org">{{ r.organization }}</div>
+    <p class="desc">What {{ r.brand }} checked across your cloud accounts, computers, servers and internet-facing systems, what it found, and the order to fix it in.</p>
+    <div class="pills">
+      {% set crit = r.severity_count.get('critical', 0) %}
+      {% if crit %}<span class="pill red">{{ crit }} critical theme{{ '' if crit == 1 else 's' }}</span>{% else %}<span class="pill navy">No critical themes</span>{% endif %}
+      {% if r.headline.score is not none %}<span class="pill navy">Risk score {{ r.headline.score }} / 100{% if r.headline.delta is not none and r.headline.direction in ('better', 'worse') %} · {{ r.headline.delta|abs|round|int }} {{ r.headline.direction }}{% endif %}</span>{% endif %}
+    </div>
+  </div>
+  <div class="meta"><table><tr>
+    <td><div class="k">Period</div><div class="v">{{ r.period.label }}</div></td>
+    <td><div class="k">Data as of</div><div class="v">{{ r.data_as_of }}</div></td>
+    <td><div class="k">Prepared for</div><div class="v">{{ r.prepared_for }}</div></td>
+    <td><div class="k">Classification</div><div class="v">Confidential</div></td>
+  </tr></table></div>
+  <div class="foot">Generated automatically by {{ r.brand }} from the organisation's own data. Report ID {{ r.report_id }}.</div>
+</section>
+
+{# ------------------------------------------------------------------ 2 executive summary #}
+{% set sp = r.summary_page %}
+<section class="page" id="sec-summary">
+  <div class="kicker">1 · Executive summary</div>
+  <h1>{{ sp.title }}</h1>
+  {% if r.headline.score is not none %}
+  <div class="score"><table><tr>
+    <td style="width:38mm"><div class="big">{{ r.headline.score }}</div><div class="small">risk score out of 100</div><div class="delta {{ 'tone-good' if r.headline.direction == 'better' else ('tone-bad' if r.headline.direction == 'worse' else '') }}">{{ delta_text(r.headline) }}</div></td>
+    <td class="txt">Lower is better. {{ sp.reason }}</td>
+  </tr></table></div>
+  {% else %}
+  <div class="score"><p class="txt" style="padding:0">{{ r.headline.text }}</p></div>
+  {% endif %}
+  {% if sp.tiles %}
+  <table class="grid" style="margin-top:4mm"><tr>
+    {% for t in sp.tiles %}<td class="tile {{ t.tone or '' }}"><div class="n">{{ t.n }}</div><div class="l">{{ t.label }}</div><div class="s">{{ t.sub }}</div></td>{% endfor %}
+  </tr></table>
+  {% endif %}
+  <div class="block">
+    <h2>The position in plain words</h2>
+    {% for s in sp.story %}
+    <div class="story"><table><tr><td style="width:11mm"><div class="tag sev-{{ s.severity }}">{{ s.id }}</div></td><td><p><b>{{ s.title }}.</b> {{ s.text }}</p></td></tr></table></div>
+    {% else %}
+    <p class="p9">Nothing the rules look for was found in the data this period. Keep the current routine going.</p>
+    {% endfor %}
+    {% if sp.more %}<div class="story"><table><tr><td style="width:11mm"><div class="tag sev-none">+{{ sp.more }}</div></td><td><p><b>{{ sp.more }} more theme{{ '' if sp.more == 1 else 's' }}</b> {{ 'is' if sp.more == 1 else 'are' }} listed on the next pages (see <a class="pageref" href="#sec-glance"></a>).</p></td></tr></table></div>{% endif %}
+  </div>
+  {% if sp.this_week %}
+  <div class="callout"><div class="k">THIS WEEK</div><p>{{ sp.this_week }}. Full list: Fix plan, page <a class="pageref" href="#sec-plan" style="color:#fff"></a>.</p></div>
+  {% endif %}
+</section>
+
+{# ------------------------------------------------------------------ 3 coverage #}
+{% set cov = r.coverage %}
+<section class="page" id="sec-coverage">
+  <div class="kicker">2 · What {{ r.brand }} can see</div>
+  <h1>{% if cov.assets_checked %}{{ '{:,}'.format(cov.assets_checked) }} cloud resource{{ '' if cov.assets_checked == 1 else 's' }} checked{% else %}What was checked{% endif %}{% if cov.blind %}, with blind spots{% endif %}</h1>
+  <p class="intro">A report is only as good as its coverage. This page shows what was checked, how deeply, and where the blind spots are. No findings on an unchecked asset means unknown, not safe.</p>
+  {% if cov.boxes %}
+  <table class="grid" style="margin-top:4mm"><tr>
+    {% for b in cov.boxes %}<td class="box"><div class="cap">{{ b.title }}</div><table>{% for row in b.rows %}<tr><td>{{ row.k }}</td><td class="r">{{ row.v }}</td></tr>{% endfor %}</table></td>{% endfor %}
+  </tr></table>
+  {% endif %}
+  {% if cov.depth %}
+  <div class="block"><h2>How deeply each area is checked</h2>
+  <table class="depth"><tr><th style="width:36%">Check</th><th style="width:44%">Coverage</th><th style="width:20%">Status</th></tr>
+  {% for d in cov.depth %}<tr>
+    <td><b>{{ d.name }}</b><br><span class="sub">{{ d.what }}</span></td>
+    <td><div class="bar"><span style="width:{{ d.pct }}%"></span></div><span class="sub">{{ d.label }}</span></td>
+    <td><span class="st {{ d.status }}">{{ d.status_text }}</span></td></tr>{% endfor %}
+  </table></div>
+  {% endif %}
+  <div class="note"><h2>Blind spots, named</h2>
+    {% if cov.blind %}<p>{{ cov.blind|join(' ') }} {{ cov.by_design }}</p>{% else %}<p>No blind spot was found in the connected areas. {{ cov.by_design }}</p>{% endif %}
+  </div>
+  {% if cov.last_scans %}<p class="sources">Last runs: {% for l in cov.last_scans %}{{ l.name }} {{ l.when }}{{ ' · ' if not loop.last }}{% endfor %}</p>{% endif %}
+</section>
+
+{# ------------------------------------------------------------------ 4 findings at a glance #}
+{% set f = r.funnel %}
+<section class="page" id="sec-glance">
+  <div class="kicker">3 · Findings at a glance</div>
+  <h1>{{ '{:,}'.format(f.all) }} finding{{ '' if f.all == 1 else 's' }}, grouped into {{ r.themes|length }} theme{{ '' if r.themes|length == 1 else 's' }}</h1>
+  <p class="intro">Each theme joins findings that share one cause and one fix. Severity is the worst real-world outcome of the theme, not the count of its findings.</p>
+  <table class="funnel" style="margin-top:4mm"><tr>
+    <td class="stp" style="background:#f1f3f7"><b>{{ '{:,}'.format(f.all) }}</b><span>open findings now</span></td>
+    <td class="stp" style="background:#eaeefa"><b>{{ '{:,}'.format(f.serious) }}</b><span>critical or high</span></td>
+    <td class="stp" style="background:#e1e8fb"><b>{{ '{:,}'.format(f.internet_facing) }}</b><span>on internet-facing systems</span></td>
+    {% if f.shortlist is not none %}<td class="stp dark"><b>{{ '{:,}'.format(f.shortlist) }}</b><span>known exploited, with a fix: act first</span></td>{% endif %}
+  </tr></table>
+  {% if r.themes %}
+  <table class="themes"><tr><th style="width:9%"></th><th style="width:40%">Theme</th><th style="width:14%">Affected</th><th style="width:15%">Owner</th><th style="width:15%">Since last</th><th style="width:7%">Page</th></tr>
+  {% for sev in ['critical', 'high', 'medium'] %}{% set group = r.themes|selectattr('severity', 'equalto', sev)|list %}{% if group %}
+  <tr class="grp"><td colspan="6" class="{{ 'tone-bad' if sev == 'critical' else ('tone-warn' if sev == 'high' else '') }}" style="{{ 'color:#1f3b8a' if sev == 'medium' }}">{{ sev|upper }}</td></tr>
+  {% for t in group %}<tr>
+    <td><span class="idtag sev-{{ t.severity }}">{{ t.id }}</span></td>
+    <td><b>{{ t.title }}</b></td>
+    <td>{{ t.affected.count }} {{ t.affected.noun }}</td>
+    <td>{{ t.owner.name }}</td>
+    <td class="{{ 'tone-bad' if t.since_last.tone == 'bad' else ('tone-good' if t.since_last.tone == 'good' else 'muted') }}">{{ t.since_last.text if t.since_last.state != 'no_baseline' else 'no earlier report' }}</td>
+    <td><a class="pageref" href="#theme-{{ t.id }}"></a></td></tr>{% endfor %}
+  {% endif %}{% endfor %}
+  </table>
+  {% else %}
+  <div class="note"><p>No theme was found: the rules did not find a serious combination in the data of the modules this organisation has.</p></div>
+  {% endif %}
+  <div class="note"><p><b>How {{ '{:,}'.format(f.all) }} became {{ '{:,}'.format(f.shortlist) if f.shortlist is not none else 'a short list' }}.</b>
+    {{ '{:,}'.format(f.rest) }} are medium or low. Of the {{ '{:,}'.format(f.serious) }} critical or high, {{ '{:,}'.format(f.not_reachable) }} sit on systems the internet cannot reach and {{ '{:,}'.format(f.internet_facing) }} on internet-facing systems.
+    {% if f.shortlist is not none %}{{ '{:,}'.format(f.shortlist) }} flaw{{ '' if f.shortlist == 1 else 's' }} {{ 'is' if f.shortlist == 1 else 'are' }} known or very likely to be exploited, on an internet-facing system, with a fix available: act on those first.{% endif %}
+    Nothing is ignored; every finding stays in the console. A finding can count toward more than one theme.</p></div>
+  <p class="sources">Owner comes from resource tags, resource groups, device groups and assigned people (see Method, page <a class="pageref" href="#sec-method"></a>).</p>
+</section>
+
+{# ------------------------------------------------------------------ 5 one page per theme #}
+{% for t in r.themes %}
+<section class="page theme-page" id="theme-{{ t.id }}">
+  <div class="theme-head"><span class="chip solid-{{ t.severity }}">{{ t.id }} · {{ t.severity|upper }}</span><span class="areas">{{ t.areas|join(' · ') }}</span></div>
+  <h1 class="theme">{{ t.title }}</h1>
+  <table class="facts"><tr>
+    <td><div class="fk">Affected</div><div class="fv">{{ t.affected.count }} {{ t.affected.noun }}</div></td>
+    <td><div class="fk">Found by</div><div class="fv">{{ t.found_by|join(', ') }}</div></td>
+    <td><div class="fk">{{ 'Oldest' if t.key == 'exploited' else 'Open since' }}</div><div class="fv">{% if t.open_since_label %}{{ t.open_since_label }}<small>{{ t.open_days }} day{{ '' if t.open_days == 1 else 's' }}</small>{% else %}not dated{% endif %}</div></td>
+    <td><div class="fk">Effort</div><div class="fv">{{ t.effort }}</div></td>
+    <td><div class="fk">Owner</div><div class="fv">{{ t.owner.name }}{% if t.owner.source %}<small>from {{ t.owner.source }}</small>{% endif %}</div></td>
+    <td><div class="fk">Since last</div><div class="fv {{ 'tone-bad' if t.since_last.tone == 'bad' else ('tone-good' if t.since_last.tone == 'good' else '') }}">{{ t.since_last.text }}</div></td>
+  </tr></table>
+  {% if t.numbers %}
+  <table class="grid" style="margin-top:3.5mm"><tr>{% for n in t.numbers %}<td class="tile num {{ 'bad' if n.tone == 'bad' else '' }}"><div class="n">{{ n.value }}</div><div class="s">{{ n.label }}</div></td>{% endfor %}</tr></table>
+  {% endif %}
+  <p class="lead">{{ t.lead|boldmark }}</p>
+  {% if t.evidence.rows %}
+  <div class="block" style="margin-top:4mm"><div class="cap">{{ t.evidence.caption }}</div>
+  <table class="ev"><tr>{% for c in t.evidence.columns %}<th style="width:{{ t.evidence.widths[loop.index0] if t.evidence.widths else 'auto' }}">{{ c }}</th>{% endfor %}</tr>
+  {% for row in t.evidence.rows %}<tr>{% for c in row %}<td>{{ cellhtml(c) }}</td>{% endfor %}</tr>{% endfor %}
+  </table>
+  {% if t.evidence.more %}<p class="more">+ {{ t.evidence.more }} more in the console.</p>{% endif %}
+  </div>
+  {% endif %}
+  {% if t.chain %}
+  <div class="block" style="margin-top:4mm"><div class="cap">{{ t.chain_caption }}</div>
+  <div class="chain">{% for n in t.chain %}<span class="node{{ ' hot' if n.hot }}"><b>{{ n.title }}</b><br>{{ n.sub }}</span>{% if not loop.last %}<span class="arr">→</span>{% endif %}{% endfor %}</div></div>
+  {% endif %}
+  <table class="two" style="margin-top:4mm"><tr>
+    <td style="width:38%"><div class="cap">Business impact</div><p class="p9">{{ t.impact }}</p>
+      {% if t.extra %}<div class="cap" style="margin-top:3mm">{{ t.extra.title }}</div><p class="p9">{{ t.extra.text }}</p>{% endif %}</td>
+    <td><div class="cap">Fix plan</div>
+      {% for s in t.plan %}<div class="step" style="{{ 'border-top:0' if loop.first }}"><table><tr><td style="width:20mm"><span class="when {{ s.when }}">{{ s.when|replace('_', ' ')|capitalize }}</span></td><td>{{ s.text }}</td><td style="width:22mm;color:#5b6678">{{ s.owner }}</td></tr></table></div>{% endfor %}
+    </td>
+  </tr></table>
+  <div class="fixed-when"><b>Fixed when:</b> {{ t.fixed_when }}</div>
+  <p class="sources">Sources: {% for s in t.sources %}{{ s.name }} {{ s.as_of }}{{ ' · ' if not loop.last }}{% endfor %}.{% if t.key == 'takeover' %} Addresses are those the cloud account reports.{% endif %}</p>
+</section>
+{% endfor %}
+
+{# ------------------------------------------------------------------ 6 fix plan #}
+{% set plan = r.plan %}
+<section class="page" id="sec-plan">
+  <div class="kicker">5 · Fix plan</div>
+  <h1>{{ plan.steps|length }} action{{ '' if plan.steps|length == 1 else 's' }}, in the order to do them</h1>
+  <p class="intro">Every action from every theme, in one list. Ordered by urgency, then by severity, then by how many things one action covers. Owners come from your tags and groups; change them in the console and the next report follows.</p>
+  {% if plan.owners %}
+  <table class="grid ownerchips" style="margin-top:3.5mm"><tr>{% for o in plan.owners[:4] %}<td><b>{{ o.count }}</b> {{ o.name }}</td>{% endfor %}</tr></table>
+  {% endif %}
+  {% set ns = namespace(when=none) %}
+  {% for s in plan.steps %}
+    {% if s.when != ns.when %}
+      {% if ns.when is not none %}</table>{% endif %}
+      {% set ns.when = s.when %}
+      {% set band = (plan.bands|selectattr('when', 'equalto', s.when)|list)[0] %}
+      <div class="band when-band {{ s.when }}" style="{{ 'background:#fde8e8;color:#a61b1b' if s.when == 'today' else ('background:#fff1e0;color:#9a4a07' if s.when == 'this_week' else 'background:#e8eefc;color:#1f3b8a') }}"><table><tr><td>{{ band.label|upper }}</td><td class="r">{{ band.count }} action{{ '' if band.count == 1 else 's' }}</td></tr></table></div>
+      <table class="plan">
+    {% endif %}
+    <tr><td style="width:6mm"><span class="box13"></span></td><td><b>{{ s.text }}</b></td><td style="width:27mm">{{ s.owner }}</td><td style="width:17mm;color:#5b6678">{{ s.effort }}</td><td style="width:12mm;text-align:right"><span class="idtag sev-{{ s.severity if s.theme != 'Cov.' else 'none' }}">{{ s.theme }}</span></td></tr>
+  {% endfor %}
+  {% if ns.when is not none %}</table>{% endif %}
+  {% if not plan.steps %}<div class="note"><p>No action is needed: no theme was found.</p></div>{% endif %}
+</section>
+
+{# ------------------------------------------------------------------ 7 since the last report #}
+{% set ch = r.changes_page %}
+<section class="page" id="sec-changes">
+  <div class="kicker">6 · Since the last report ({{ ch.compared_with }})</div>
+  <h1>{{ ch.title }}</h1>
+  <table class="grid" style="margin-top:4mm"><tr>
+    <td class="tile"><div class="n tone-good">{{ ch.tiles.fixed }}</div><div class="s">issues fixed</div></td>
+    <td class="tile"><div class="n">{{ ch.tiles.new }}</div><div class="s">new issues found</div></td>
+    <td class="tile"><div class="n {{ 'tone-good' if ch.tiles.score_before is not none and ch.tiles.score is not none and ch.tiles.score < ch.tiles.score_before else '' }}">{% if ch.tiles.score_before is not none %}{{ ch.tiles.score - ch.tiles.score_before }}{% else %}n/a{% endif %}</div><div class="s">{% if ch.tiles.score_before is not none %}risk score ({{ ch.tiles.score_before }} → {{ ch.tiles.score }}){% else %}risk score change: no earlier score yet{% endif %}</div></td>
+    <td class="tile"><div class="n {{ 'tone-bad' if ch.tiles.overdue else '' }}">{{ ch.tiles.overdue if ch.tiles.overdue is not none else 'n/a' }}</div><div class="s">software flaws past their fix-by date</div></td>
+  </tr></table>
+  {% if r.themes %}
+  <div class="block"><div class="cap">Theme by theme</div>
+  {% if ch.message %}<p class="p9">{{ ch.message }}. The counts below fill in once a daily snapshot one period old exists.</p>{% endif %}
+  <table class="move"><tr><th style="width:9%"></th><th style="width:38%">Theme</th><th style="width:10%">Last</th><th style="width:10%">Now</th><th>Movement</th></tr>
+  {% for t in ch.themes %}<tr><td><span class="idtag sev-{{ t.severity }}">{{ t.id }}</span></td><td>{{ t.short }}</td><td>{{ t.last if t.last is not none else '–' }}</td><td><b>{{ t.now }}</b> <span class="sub">{{ t.unit }}</span></td>
+    <td class="{{ 'tone-bad' if t.tone == 'bad' else ('tone-good' if t.tone == 'good' else 'muted') }}">{{ t.text }}</td></tr>{% endfor %}
+  </table></div>
+  {% endif %}
+  <div class="block"><div class="cap">Oldest open critical and high items</div>
+  {% if ch.oldest %}
+  <table class="ev"><tr><th style="width:52%">Item</th><th style="width:12%">Open</th><th>Owner</th></tr>
+  {% for o in ch.oldest %}<tr><td><b>{{ o.title }}</b></td><td class="{{ 'tone-bad' if o.days >= 30 else '' }}">{{ o.days }} days</td><td>{{ o.owner }}{% if o.owner_source %}<br><span class="sub">from {{ o.owner_source }}</span>{% endif %}</td></tr>{% endfor %}
+  </table>
+  {% else %}<p class="p9">No critical or high item is open.</p>{% endif %}
+  </div>
+  {% if ch.accepted_expired %}
+  <div class="block"><div class="cap">Accepted risks that have expired</div>
+  <table class="ev"><tr><th style="width:44%">Risk</th><th style="width:28%">Where</th><th style="width:14%">Ended</th><th>Accepted by</th></tr>
+  {% for a in ch.accepted_expired %}<tr><td><b>{{ a.title }}</b></td><td>{{ a.scope }}</td><td>{{ a.until }}</td><td>{{ a.by }}</td></tr>{% endfor %}</table></div>
+  {% endif %}
+  <div class="note"><p><b>Reading this page.</b> "Last" is the count at the start of the period; "Now" is the count at the time of the report. New means first seen during the period; fixed means closed during it. A theme can improve and still stay critical while any one item remains. Accepted risks are listed with their end date and come back here when that date passes.</p></div>
+  <p class="sources">Comparison uses the daily snapshot taken one period earlier and the first-seen and fixed dates of each item.</p>
+</section>
+
+{# ------------------------------------------------------------------ 8 method #}
+{% set m = r.method %}
+<section class="page" id="sec-method">
+  <div class="kicker">7 · Method, sources and limits</div>
+  <h1>How this report was made</h1>
+  <div class="block" style="margin-top:3mm"><h2>How themes and severity are decided</h2>
+    <p class="p9">{{ m.how }}</p>
+    <table class="def" style="margin-top:2mm">{% for s in m.severity %}<tr><td style="width:20mm"><span class="pill sev-{{ s.level }}">{{ s.level|capitalize }}</span></td><td>{{ s.text }}</td></tr>{% endfor %}</table>
+  </div>
+  {% if m.rules %}
+  <div class="block"><h2>The rules, one per theme</h2>
+    <table class="def">{% for ru in m.rules %}<tr><td style="width:46mm"><b>{{ ru.name }}</b><br><span class="sub">{{ 'found this period' if ru.found else 'nothing found' }}</span></td><td>{{ ru.text }}</td></tr>{% endfor %}</table>
+  </div>
+  {% endif %}
+  <div class="block"><h2>Words used in this report</h2>
+    <table class="def">{% for d in m.definitions %}<tr><td style="width:32mm"><b>{{ d.term }}</b></td><td>{{ d.text }}</td></tr>{% endfor %}</table>
+  </div>
+  <div class="block"><h2>Sources and freshness</h2>
+    <table class="def"><tr><td style="width:52mm;color:#5b6678">Source</td><td style="color:#5b6678">What it gives</td><td style="width:32mm;color:#5b6678">As of</td></tr>
+    {% for s in m.sources %}<tr><td>{{ s.name }}</td><td>{{ s.gives }}</td><td>{{ s.as_of }}</td></tr>{% endfor %}</table>
+  </div>
+  <div class="note"><h2>Limits</h2><p>{{ m.limits }}</p></div>
+</section>
+</body>
+</html>
