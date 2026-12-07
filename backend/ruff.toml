@@ -19,6 +19,9 @@ ignore = [
 "app/engine/guidance/*.py" = ["E501"]
 # Network discovery: vendor tables, regexes and NET-* guidance are data.
 "app/network/*.py" = ["E501"]
+# Full executive report: theme wording (plain-English sentences) stays on one line.
+"app/reports/*.py" = ["E501"]
+"tests/test_full_report.py" = ["E501"]
 "tests/test_scanner_batch1.py" = ["F811"]  # fixtures imported from test_external / test_vuln_matching
 "tests/test_network.py" = ["E501", "F811"]  # long fixtures; the admin fixture is imported from test_directory_collectors
 "migrations/versions/0028_network_discovery.py" = ["E501"]
