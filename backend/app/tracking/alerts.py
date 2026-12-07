@@ -41,7 +41,7 @@ MIN_GAP = {"outside_countries": timedelta(hours=6), "not_seen": timedelta(hours=
 MAX_ALERTS_PER_ORG_HOUR = 100  # a flood guard (e.g. a whole fleet going quiet at once): the rest is dropped
 REGULAR_POLL_GAP = timedelta(seconds=180)  # the agent polls about every 60 s
 REGULAR_POLLS_NEEDED = 5
-AGENT_STOPPED_AFTER = timedelta(hours=2)
+AGENT_STOPPED_AFTER = timedelta(hours=24)  # a laptop asleep or shut down overnight must not look stopped
 FORGET_AFTER = timedelta(days=180)  # devices quiet for longer are not alerted on (retired machines)
 STOPPED_WINDOW = timedelta(days=30)
 DISK_STABLE_AFTER = timedelta(hours=24)  # a disk seen for less than this (a USB stick) is not "removed" later
@@ -296,7 +296,8 @@ def check_absences(db: Session, now: datetime | None = None) -> dict[str, int]:
                 continue
             state.stopped_alert_for = state.last_obs_at
             if raise_alert(db, d, "agent_stopped", f"{d.hostname}: the agent stopped reporting", now,
-                           summary="The agent was polling about every minute and has been silent for over 2 hours.",
+                           summary=("The computer stopped reporting for over 24 hours without being revoked. "
+                           "A computer that is switched off or asleep overnight does not trigger this."),
                            loc=_location(db, d)):
                 out["agent_stopped"] += 1
     return out

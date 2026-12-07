@@ -116,14 +116,14 @@ Teams, Slack or a webhook.
 | Not seen for N days | medium | No check-in for N days (1 to 90, default 7; off when cleared). Computers quiet for over 180 days are ignored | absence |
 | Away from offices after hours | medium | Away from every office (not on a private network) during the start/end window on the chosen weekdays. Time zone: the last office the computer was at, else the organisation's | computer and night (a night belongs to the day it starts on) |
 | Hardware changed | medium | Serial number or system maker/model changed, memory decreased, a disk removed or resized by more than 5 % | change (the new hardware becomes the baseline) |
-| Agent stopped or removed | medium | The agent was polling about every minute (5 polls in a row) and has been silent for over 2 hours, device not removed | gap |
+| Agent stopped or removed | medium | The agent was polling about every minute (5 polls in a row) and has been silent for over 24 hours, device not removed | gap |
 | Locked automatically | high | See below | see below |
 
 - **Hardware**: uses what the agent already reports (serial number, manufacturer, model, memory, disks). The agent
   does **not** report the motherboard, so system maker + model stand in for it. The first inventory only sets the
   baseline. A disk counts as removed only if it had been present for 24 hours, so a USB stick is never reported.
-- **Agent stopped** cannot tell a stopped agent from a laptop asleep overnight; expect some noise for laptops.
-  It needs tracking on while the agent was polling (that is how "polling every minute" is known).
+- **Agent stopped** waits 24 hours of silence, so a laptop that sleeps or is shut down overnight does not trigger it;
+  a laptop left off for a weekend can. It needs tracking on while the agent was polling (that is how "polling every minute" is known).
 - **Automatic lost mode**: when a computer moves into a country outside the allowed list the existing
   `enable_lost_mode` command is queued with reason "Automatic: outside allowed countries" and the actor
   "Automatic: device tracking" (audited as `device_command_created`, `automatic: true`). It never wipes. It is skipped
