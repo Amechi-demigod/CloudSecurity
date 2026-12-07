@@ -72,7 +72,7 @@ MIGRATION_CHAIN = ["0001_baseline", "0002_device_management", "0003_notification
                    "0035_table_preferences", "0036_msp_partners", "0037_reputation",
                    "0038_executive_reports", "0039_device_tracking", "0040_missing_devices",
                    "0041_device_tracking_alerts", "0042_lost_mode_support_email", "0043_delivery_via_sentrigis",
-                   "0044_scanner_batch1"]
+                   "0044_scanner_batch1", "0045_exec_report_version"]
 
 
 def test_migration_history_is_linear():
