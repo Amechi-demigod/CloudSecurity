@@ -238,7 +238,7 @@ function SummaryPane({ period }: { period: ReportPeriod }) {
 
 /** Summary / Full, styled like the List / Map switch of Computers & servers. */
 function VersionSwitch({ value, onChange, fullPages }: { value: ReportVersion; onChange: (v: ReportVersion) => void; fullPages: number | null }) {
-  const label = (v: ReportVersion) => (v === "summary" ? "Summary · 2-3 pages" : fullPages ? `Full · ${fullPages} pages` : "Full · about 12-22 pages");
+  const label = (v: ReportVersion) => (v === "summary" ? "Summary · 2-3 pages" : fullPages ? `Full · about ${fullPages} pages` : "Full · about 12-22 pages");
   return (
     <div role="group" aria-label="Report version" className="flex overflow-hidden rounded border border-line text-sm">
       {VERSIONS.map((v) => (

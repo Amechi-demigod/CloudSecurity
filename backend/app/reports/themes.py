@@ -250,17 +250,18 @@ def servers_takeover(ctx: Ctx) -> Theme | None:
         key="takeover", severity="critical",
         title=f"{plural(n, 'internet-facing server is', 'internet-facing servers are')} one step from takeover",
         areas=["Servers", "Network", "Software flaws"], noun="servers" if n != 1 else "server", affected=n,
-        lead=("Each of these servers meets three conditions at once: <b>remote login is open to the whole internet</b>, "
+        lead=(f"{'This server meets' if n == 1 else 'Each of these servers meets'} three conditions at once: <b>remote login is open to the whole internet</b>, "
               "it runs <b>software with a flaw attackers are known to use or very likely to use</b>, and its "
               "<b>operating system or main runtime is past end of support</b>. Any one of these is a finding. Together "
               "they mean an attacker needs no password and no inside help."),
-        summary=("Each allows remote login from anywhere, runs software with a flaw attackers already use, and is past "
-                 "end of support. Closing remote access removes most of the risk today."),
+        summary=(f"{'It allows' if n == 1 else 'Each allows'} remote login from anywhere, runs software with a flaw attackers already use, "
+                 "and is past end of support. Closing remote access removes most of the risk today."),
         short="Servers one step from takeover",
         columns=["Server", "Public address", "Open to everyone", "Worst exploited flaw", "Unsupported"],
         col_widths=["19%", "14%", "17%", "34%", "16%"], rows=rows, total_rows=n,
-        impact=(f"Whoever controls one of these servers is inside your network. Ransomware groups use exactly these "
-                f"flaws; {kev_n} of the flaws listed are on the CISA list of flaws in active use."),
+        impact=("Whoever controls " + ("this server" if n == 1 else "one of these servers") + " is inside your network. Ransomware groups use "
+                "exactly these flaws" + (f"; {kev_n} of the flaws listed {'is' if kev_n == 1 else 'are'} on the CISA list of flaws in active use."
+                                         if kev_n else ".")),
         plan=[{"when": "today", "effort": "1 hour",
                "text": f"Remove \"allow from any address\" for {', '.join(ports[:4])} on {', '.join(ctrl) or 'the network rules'}. "
                        "Use a bastion, VPN or a named address list."},
@@ -325,18 +326,20 @@ def exploited_flaws(ctx: Ctx) -> Theme | None:
         affected=len(systems),
         lead=(f"This theme keeps only the flaws that matter first: on the CISA list of flaws in active use or very likely to "
               f"be exploited (EPSS above 50%), on a system reachable from the internet, with a fix published. "
-              f"<b>{plural(updates, 'update')} {'closes' if updates == 1 else 'close'} all {len(flaws):,}</b>, so the list below "
-              f"is ordered by update, not by flaw."
+              f"<b>{plural(updates, 'update')} {'closes' if updates == 1 else 'close'} "
+              f"{'it' if len(flaws) == 1 else 'all ' + format(len(flaws), ',')}</b>, so the list below is ordered by update, not by flaw."
               + (f" {plural(no_fix, 'more exploited flaw')} on internet-facing systems "
                  f"{'has' if no_fix == 1 else 'have'} no fix published yet and {'is' if no_fix == 1 else 'are'} not listed here."
                  if no_fix else "")),
-        summary=(f"Out of all open findings, {len(flaws):,} are on the CISA list of flaws in active use (or very likely to be "
-                 f"used), sit on an internet-facing system and have a fix available."),
+        summary=(f"Out of all open findings, {len(flaws):,} {'is' if len(flaws) == 1 else 'are'} on the CISA list of flaws in active use "
+                 f"(or very likely to be used), {'sits' if len(flaws) == 1 else 'sit'} on an internet-facing system and "
+                 f"{'has' if len(flaws) == 1 else 'have'} a fix available."),
         short="Exploited flaws, internet-facing",
         columns=["", "Update", "Where", "Closes", "Fix by"], col_widths=["4%", "44%", "28%", "9%", "15%"],
         rows=rows, total_rows=updates, rows_caption=f"THE {updates} UPDATE{'S' if updates != 1 else ''}",
         numbers=[{"value": f"{len(flaws):,}", "label": "known exploited, internet-facing, fix ready"},
-                 {"value": updates, "label": f"update{'s' if updates != 1 else ''} close all {len(flaws):,}"},
+                 {"value": updates, "label": (f"update closes {'it' if len(flaws) == 1 else 'all ' + format(len(flaws), ',')}" if updates == 1
+                                                      else f"updates close all {len(flaws):,}")},
                  {"value": overdue, "label": "past their fix-by date", "tone": "bad" if overdue else None}],
         impact="These are the flaws ransomware and data-theft groups scan the internet for. Many allow code to run with no login.",
         plan=[{"when": "this_week", "effort": "1-3 days",
@@ -385,8 +388,8 @@ def public_storage(ctx: Ctx) -> Theme | None:
         key="storage", severity="critical",
         title=f"Files in {plural(n, 'storage location')} can be downloaded without a password",
         areas=["Cloud storage", "Data exposure"], noun="storage locations" if n != 1 else "storage location", affected=n,
-        lead=("These storage locations answer anyone on the internet who knows or guesses the address. Sentrigis judged this "
-              "from the <b>access settings</b> of each location. It did not open or read any file, so what each one holds is "
+        lead=(("This storage location answers" if n == 1 else "These storage locations answer") + " anyone on the internet who knows or guesses the "
+              "address. Sentrigis judged this from the <b>access settings</b> of each location. It did not open or read any file, so what each one holds is "
               "not known; where the name suggests something, that is only a hint."),
         summary=(f"{plural(n, 'storage location')} {'answers' if n == 1 else 'answer'} anyone on the internet"
                  + (f"; {hinted} {'has a name that suggests' if hinted == 1 else 'have names that suggest'} documents, backups or exports."
@@ -442,14 +445,14 @@ def databases_open(ctx: Ctx) -> Theme | None:
     sev = "critical" if all_open else "high"
     return Theme(
         key="databases", severity=sev,
-        title=f"{n} of {max(total, n)} databases accept connections from the internet",
+        title=f"{n} of {plural(max(total, n), 'database')} {'accepts' if n == 1 else 'accept'} connections from the internet",
         areas=["Databases", "Network"], noun="databases" if n != 1 else "database", affected=n,
-        lead=("These databases can be reached from outside your network. A password, a guessed one or a leaked one, is then the "
+        lead=(("This database can be reached" if n == 1 else "These databases can be reached") + " from outside your network. A password, a guessed one or a leaked one, is then the "
               "only barrier."
               + (f" <b>{plural(len(all_open), 'database')} {'accepts' if len(all_open) == 1 else 'accept'} connections from every "
                  "address.</b>" if all_open else "")),
-        summary=(f"{n} of {max(total, n)} databases accept connections from the internet"
-                 + (f", {len(all_open)} of them from every address." if all_open else ". A guessed or leaked password is the only barrier.")),
+        summary=(f"{n} of {plural(max(total, n), 'database')} {'accepts' if n == 1 else 'accept'} connections from the internet"
+                 + ((f", {'it' if n == 1 else str(len(all_open)) + ' of them'} from every address.") if all_open else ". A guessed or leaked password is the only barrier.")),
         short="Databases open to the internet",
         columns=["Database", "How it is open", "Open since"], col_widths=["34%", "50%", "16%"], rows=rows, total_rows=n,
         impact="A database facing the internet is found and tried within hours. Orders, customers and payment records usually sit here.",
@@ -481,12 +484,13 @@ def admins_and_keys(ctx: Ctx) -> Theme | None:
     found = ctx.open_findings(ADMIN_RULES + KEY_RULES)
     if not found:
         return None
-    by_asset: dict[str, list[Finding]] = defaultdict(list)
+    # one row per account: the same identity can exist in several subscriptions or projects
+    by_asset: dict[tuple[str, str], list[Finding]] = defaultdict(list)
     for f in found:
-        by_asset[f.asset_id].append(f)
+        by_asset[(f.asset.name.lower(), f.asset.provider)].append(f)
     n = len(by_asset)
-    admins = {f.asset_id for f in found if f.rule_id in ADMIN_RULES}
-    keys = {f.asset_id for f in found if f.rule_id in KEY_RULES}
+    admins = {k for k, fs in by_asset.items() if any(f.rule_id in ADMIN_RULES for f in fs)}
+    keys = {k for k, fs in by_asset.items() if any(f.rule_id in KEY_RULES for f in fs)}
     if admins and keys:
         title = f"{plural(len(admins | keys), 'account')} can change everything or hold keys that never rotate"
     elif admins:
@@ -496,19 +500,28 @@ def admins_and_keys(ctx: Ctx) -> Theme | None:
     worst = "critical" if any(f.severity == "critical" for f in found) else "high"
     rows, items = [], []
     order = sorted(by_asset.items(), key=lambda kv: (min(SEV_RANK.get(f.severity, 9) for f in kv[1]), -len(kv[1]), kv[0]))
-    for aid, fs in order:
-        a = ctx.assets.get(aid) or fs[0].asset
-        what = "; ".join(dict.fromkeys(IAM_PLAIN.get(f.rule_id, clip(f.title, 50)) for f in fs))
-        rows.append([cell(a.name, f"{a.type.replace('_', ' ')} · {_where(a)}", bold=True), cell(clip(what, 90)),
-                     cell(short_day(min(f.first_seen for f in fs)))])
-        items.append(Item(ctx.owner_of_asset(a), min(f.first_seen for f in fs)))
+    for _, fs in order:
+        a = fs[0].asset
+        scoped = len({f.asset_id for f in fs}) > 1  # several roles or scopes: name where each one applies
+
+        def line(f: Finding, scoped: bool = scoped) -> str:
+            text = IAM_PLAIN.get(f.rule_id, clip(f.title, 50))
+            scope = f.asset.subscription_name or f.asset.resource_group or f.asset.region
+            return f"{text} ({scope})" if scoped and scope else text
+
+        what = "; ".join(dict.fromkeys(line(f) for f in fs))
+        first = min(f.first_seen for f in fs)
+        rows.append([cell(a.name, f"{a.type.replace('_', ' ')} · {_where(a)}", bold=True), cell(clip(what, 160)), cell(short_day(first))])
+        owner = next((o for o in (ctx.owner_of_asset(f.asset) for f in fs) if o), None)
+        items.append(Item(owner, first))
+    fixed_accounts = {(x.name.lower(), x.provider) for x in ctx.fixed_assets(ADMIN_RULES + KEY_RULES)} - set(by_asset)
     return Theme(
         key="iam", severity=worst, title=title, areas=["Identity", "Access keys"],
         noun="accounts" if n != 1 else "account", affected=n,
         lead=("Powerful accounts and old keys are what attackers look for after the first break-in: one stolen key with full "
-              "rights is enough to read, change or delete everything. These accounts hold full or very broad rights, or have "
+              "rights is enough to read, change or delete everything. " + ("It holds" if n == 1 else "Each holds") + " full or very broad rights, or has "
               "keys that have not been replaced in 90 days."),
-        summary=f"{plural(n, 'account')} hold full cloud rights or keys that were never rotated. One stolen key would be enough.",
+        summary=f"{plural(n, 'account')} {'holds' if n == 1 else 'hold'} full cloud rights or keys that were never rotated. One stolen key would be enough.",
         short="Admins and old keys",
         columns=["Account or role", "What is wrong", "Open since"], col_widths=["34%", "50%", "16%"], rows=rows, total_rows=n,
         impact="A stolen key with full rights gives an attacker everything the account can reach, and old keys are the ones most likely to have leaked.",
@@ -520,7 +533,7 @@ def admins_and_keys(ctx: Ctx) -> Theme | None:
                "text": "Give rights through groups with the least access needed and rotate keys on a schedule."}],
         fixed_when="no account holds full rights without a reason, every key is under 90 days old and MFA is on. Sentrigis re-checks on every cloud scan.",
         sources=[_src_cloud(ctx)], found_by=["Cloud settings"], effort="Hours to days", items=items,
-        fixed=ctx.fixed_findings(ADMIN_RULES + KEY_RULES))
+        fixed=len(fixed_accounts))
 
 
 # ----------------------------------------------------------------------------- software past end of support
@@ -636,17 +649,25 @@ def unprotected_laptops(ctx: Ctx) -> Theme | None:
         movement = {"new": new, "fixed": len(last_ids - now_ids), "unchanged": len(now_ids & last_ids)}
     return Theme(
         key="laptops", severity="high",
-        title=f"{plural(n, 'laptop or desktop')} {'is' if n == 1 else 'are'} readable by a thief or open to malware",
+        title=(f"{plural(n, 'laptop or desktop')} {'is' if n == 1 else 'are'} readable by a thief or open to malware" if no_enc and no_av
+               else f"{plural(n, 'laptop or desktop', 'laptops or desktops')} a thief could read" if no_enc
+               else f"{plural(n, 'laptop or desktop')} {'runs' if n == 1 else 'run'} without protection"),
         areas=["Computers", "Data protection"], noun="computers" if n != 1 else "computer", affected=n,
-        lead=(f"{plural(no_enc, 'computer')} {'has' if no_enc == 1 else 'have'} <b>disk encryption off</b>: whoever finds a lost "
-              f"or stolen one can read everything on it. {plural(no_av, 'computer')} {'has' if no_av == 1 else 'have'} "
-              f"<b>no protection running</b>. Both are reported by the Sentrigis agent on each computer."),
-        summary=f"{plural(no_enc, 'computer')} could be read by a thief and {plural(no_av, 'computer')} run without protection.",
+        lead=" ".join(x for x in (
+            f"{plural(no_enc, 'computer')} {'has' if no_enc == 1 else 'have'} <b>disk encryption off</b>: whoever finds a lost or "
+            f"stolen one can read everything on it." if no_enc else "",
+            f"{plural(no_av, 'computer')} {'has' if no_av == 1 else 'have'} <b>no protection running</b>." if no_av else "",
+            "Reported by the Sentrigis agent on each computer.") if x),
+        summary=" and ".join(x for x in (
+            f"{plural(no_enc, 'computer')} could be read by a thief" if no_enc else "",
+            f"{plural(no_av, 'computer')} {'runs' if no_av == 1 else 'run'} without protection" if no_av else "") if x) + ".",
         short="Laptops a thief could read",
         columns=["Computer", "Owner", "Problem", "Last seen"], col_widths=["28%", "24%", "34%", "14%"], rows=rows, total_rows=n,
         impact="A lost laptop with an unencrypted disk is a data breach. A computer without protection is the easiest way into the rest of the network.",
         plan=[{"when": "this_week", "effort": "2 days",
-               "text": f"Turn on disk encryption on {plural(no_enc, 'computer')}; switch protection back on for {plural(no_av, 'computer')}."},
+               "text": (lambda parts: parts[0][0].upper() + parts[0][1:] + ("; " + "; ".join(parts[1:]) if len(parts) > 1 else "") + ".")(
+                   [p for p in (f"turn on disk encryption on {plural(no_enc, 'computer')}" if no_enc else "",
+                                f"switch protection back on for {plural(no_av, 'computer')}" if no_av else "") if p])},
               {"when": "this_quarter", "effort": "days",
                "text": "Enforce encryption and protection from your device management so a new computer cannot go without."}],
         fixed_when="the agent reports disk encryption and protection on for each listed computer.",
@@ -675,48 +696,54 @@ TLS_CLOUD = ("AZ-STG-002", "AZ-STG-003", "AZ-SQL-005", "AZ-APP-001", "AZ-APP-002
 
 @theme("tls", any_of=(CLOUD, EXTERNAL))
 def old_encryption(ctx: Ctx) -> Theme | None:
-    rows: list[tuple[str, list[dict]]] = []
-    items: list[Item] = []
-    sources, fixed, found_by = [], 0, []
+    svc: dict[str, dict] = {}
+    sources, found_by = [], []
+    fixed_names: set[str] = set()
+
+    def add(name: str, sub: str | None, what: str, first, where: str, owner) -> None:
+        d = svc.setdefault(name, {"sub": sub, "what": [], "first": first, "where": [], "owner": owner})
+        d["what"].append(what)
+        d["first"] = min(d["first"], first)
+        if where not in d["where"]:
+            d["where"].append(where)
+        d["owner"] = d["owner"] or owner
+
     if ctx.has(EXTERNAL):
         for f in ctx.db.scalars(select(ExternalFinding).where(ExternalFinding.status == "open", ExternalFinding.check_id.in_(TLS_EXTERNAL))
                                 .order_by(ExternalFinding.first_seen)):
-            rows.append((f.host, [cell(f"{f.host}" + (f":{f.port}" if f.port else ""), f.ip or None, bold=True),
-                                  cell(clip(f.title, 70)), cell(short_day(f.first_seen)), cell("Internet scan")]))
-            items.append(Item(None, f.first_seen))
-        fixed += ctx.db.scalar(select(func.count()).select_from(ExternalFinding).where(
+            add(f.host, f.ip or None, clip(f.title, 70), f.first_seen, "Internet scan", None)
+        fixed_names |= set(ctx.db.scalars(select(ExternalFinding.host).where(
             ExternalFinding.check_id.in_(TLS_EXTERNAL), ExternalFinding.status == "resolved",
-            ExternalFinding.resolved_at >= ctx.start, ExternalFinding.resolved_at < ctx.now)) or 0
+            ExternalFinding.resolved_at >= ctx.start, ExternalFinding.resolved_at < ctx.now)))
         sources.append(_src_external(ctx))
         found_by.append("Internet scan")
     if ctx.has(CLOUD):
         for f in ctx.open_findings(TLS_CLOUD):
-            rows.append((f.asset.name, [cell(f.asset.name, _where(f.asset), bold=True), cell(clip(f.title, 70)),
-                                        cell(short_day(f.first_seen)), cell("Cloud settings")]))
-            items.append(Item(ctx.owner_of_asset(f.asset), f.first_seen))
-        fixed += ctx.fixed_findings(TLS_CLOUD)
+            add(f.asset.name, _where(f.asset), clip(f.title, 70), f.first_seen, "Cloud settings", ctx.owner_of_asset(f.asset))
+        fixed_names |= {x.name for x in ctx.fixed_assets(TLS_CLOUD)}
         sources.append(_src_cloud(ctx))
         found_by.append("Cloud settings")
-    n = len(rows)
-    if not n:
+    services = len(svc)
+    if not services:
         return None
-    services = len({r[0] for r in rows})
-    rows.sort(key=lambda r: r[0])
+    rows = [[cell(name, d["sub"], bold=True), cell("; ".join(dict.fromkeys(d["what"]))), cell(short_day(d["first"])),
+             cell(", ".join(d["where"]))] for name, d in sorted(svc.items())]
+    items = [Item(d["owner"], d["first"]) for d in svc.values()]
+    fixed = len(fixed_names - set(svc))
     return Theme(
         key="tls", severity="medium", title=f"{plural(services, 'service')} still {'accepts' if services == 1 else 'accept'} old or unencrypted connections",
         areas=["Encryption", "Network"], noun="services" if services != 1 else "service", affected=services,
-        lead=("These services accept TLS 1.0 or 1.1, weak ciphers, or plain HTTP, or do not require HTTPS or TLS 1.2. Modern "
+        lead=(("This service accepts" if services == 1 else "These services accept") + " TLS 1.0 or 1.1, weak ciphers, or plain HTTP, or do not require HTTPS or TLS 1.2. Modern "
               "browsers and auditors reject them, and an attacker on the network path can read or change the traffic."),
         summary=f"{plural(services, 'service')} accept{'s' if services == 1 else ''} old encryption or plain connections.",
         short="Old encryption accepted",
         columns=["Service", "What is accepted", "Open since", "Found by"], col_widths=["30%", "40%", "14%", "16%"],
-        rows=[r for _, r in rows], total_rows=n,
+        rows=rows, total_rows=services,
         impact="A missing standard setting that auditors check and that makes other attacks easier. PCI DSS requires TLS 1.2 or later.",
         plan=[{"when": "this_week", "effort": "1 day", "text": "Require HTTPS and TLS 1.2 or later on each listed service."},
               {"when": "this_quarter", "effort": "days", "text": "Remove the old protocol and cipher settings from templates so new services start safe."}],
         fixed_when="the next scan finds only TLS 1.2 or later on each listed service.",
-        sources=sources, found_by=found_by, effort="Hours to days", items=items, fixed=fixed,
-        measure=n, measure_noun="findings")
+        sources=sources, found_by=found_by, effort="Hours to days", items=items, fixed=fixed)
 
 
 # ----------------------------------------------------------------------------- email domain can be spoofed
@@ -754,7 +781,7 @@ def email_spoofing(ctx: Ctx) -> Theme | None:
         title="Anyone can send email that looks like it came from "
               + (f"your domain {next(iter(by_domain))}" if n == 1 else f"{n} of your domains"),
         areas=["Email", "Domains"], noun="domains" if n != 1 else "domain", affected=n,
-        lead=(f"{n} of {max(total, n)} monitored domains lack the DNS records that tell mail servers which messages are really yours "
+        lead=(f"{n} of {max(total, n)} monitored domains {'lacks' if n == 1 else 'lack'} the DNS records that tell mail servers which messages are really yours "
               "(SPF, DKIM and DMARC). Criminals use this to send invoices and password-reset mails in your name."),
         summary=f"{n} of {max(total, n)} domains can be used to send fake email in your name.",
         short="Email domain can be spoofed",
@@ -764,9 +791,9 @@ def email_spoofing(ctx: Ctx) -> Theme | None:
               {"when": "this_quarter", "effort": "days", "text": "Enable DKIM signing in every service that sends mail for the domain."}],
         fixed_when="each listed domain has SPF and DMARC with a policy of quarantine or reject. Sentrigis re-checks the DNS daily.",
         sources=[_src_dns(ctx)], found_by=["DNS records"], effort="Hours", items=items,
-        fixed=ctx.db.scalar(select(func.count()).select_from(ReputationFinding).where(
+        fixed=len(set(ctx.db.scalars(select(ReputationFinding.domain).where(
             ReputationFinding.check_id.in_(EMAIL_CHECKS), ReputationFinding.status == "resolved",
-            ReputationFinding.resolved_at >= ctx.start, ReputationFinding.resolved_at < ctx.now)) or 0)
+            ReputationFinding.resolved_at >= ctx.start, ReputationFinding.resolved_at < ctx.now))) - set(by_domain)))
 
 
 # ----------------------------------------------------------------------------- tools that open hidden doors
@@ -821,7 +848,7 @@ def hidden_door_tools(ctx: Ctx) -> Theme | None:
         lead=("The agent's installed-software list contains tunnelling, scanning or remote-control tools on the machines below. "
               "Many have honest uses, which is why this page says <b>found installed</b> and not more: confirm that each one is "
               "expected and who installed it. Remote-control tools are listed on servers only."),
-        summary=f"Tunnelling, scanning or remote-control tools were found installed on {plural(machines, 'computer')}; each needs a quick check.",
+        summary=f"Tunnelling, scanning or remote-control tools were found installed on {plural(machines, 'computer')}; {'it needs' if machines == 1 else 'each needs'} a quick check.",
         short="Tools that open hidden doors",
         columns=["Computer", "Tool", "Installed software entry", "Owner"], col_widths=["22%", "20%", "40%", "18%"],
         rows=rows, total_rows=len(rows),

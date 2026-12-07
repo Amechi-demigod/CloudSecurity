@@ -684,3 +684,75 @@ def test_pdf_engine_missing_fails_the_send_with_a_clear_error(empty_client, monk
         assert sess.scalar(select(ExecReportRecipient)) is not None
     assert delivery.MAX_RECIPIENTS >= 25
     assert data  # the Summary module stays importable on its own
+
+
+# ----------------------------------------------------------------------------- wording and units (review fixes)
+def test_cloud_last_run_uses_the_inventory_time_the_theme_pages_cite(estate):
+    last = {x["name"]: x["when"] for x in estate["coverage"]["last_scans"]}
+    assert last["Cloud inventory"] != "never"
+
+
+def test_one_account_in_two_subscriptions_is_one_row_with_both_scopes(empty_client):
+    with db.get_session(DEFAULT_ORG_ID) as s:
+        for i, sub in enumerate(("Prod", "Shared")):
+            s.add(Asset(id=f"id-auto-{i}", name="id-prod-automation", type="identity", provider="azure", subscription_name=sub, source="test"))
+        s.flush()
+        for i, days in enumerate((50, 90)):
+            s.add(Finding(rule_id="AZ-ID-001", asset_id=f"id-auto-{i}", title="Owner/Contributor", severity="high", first_seen=ago(days),
+                          source="test"))
+        s.commit()
+    t = by_key(full())["iam"]
+    assert t["affected"]["count"] == 1 and len(t["evidence"]["rows"]) == 1
+    row = t["evidence"]["rows"][0]
+    assert "(Prod)" in row[1]["text"] and "(Shared)" in row[1]["text"]
+    assert t["open_days"] >= 90
+
+
+def test_no_zero_clauses_for_laptops(empty_client):
+    import re
+
+    with db.get_session(DEFAULT_ORG_ID) as s:
+        s.add(Device(hostname="LT-1", os_family="windows", status="active", device_class="workstation", last_seen_at=NOW, enrolled_at=ago(5),
+                     posture={"disk_encryption": {"status": "fail", "detail": "off"}}))
+        s.commit()
+    t = by_key(full())["laptops"]
+    text = " ".join([t["title"], t["lead"], t["summary"]] + [p["text"] for p in t["plan"]])
+    assert not re.search(r"\b0 computers?\b", text) and "malware" not in t["title"]
+    assert t["title"] == "1 laptop or desktop a thief could read" and t["plan"][0]["text"] == "Turn on disk encryption on 1 computer."
+    with db.get_session(DEFAULT_ORG_ID) as s:
+        d = s.scalar(select(Device))
+        d.posture = {"antivirus": {"status": "fail", "detail": "off"}}
+        s.commit()
+    t = by_key(full())["laptops"]
+    assert "thief" not in (t["title"] + t["lead"] + t["summary"]) and t["plan"][0]["text"] == "Switch protection back on for 1 computer."
+
+
+def test_old_encryption_counts_services_everywhere(empty_client):
+    with db.get_session(DEFAULT_ORG_ID) as s:
+        for i, chk in enumerate(("tls-tls10", "tls-tls11", "tls-sslv3")):
+            s.add(ExternalFinding(seq=i + 1, key=f"k{i}", check_id=chk, title=chk, severity="medium", host="www.example.test", port=443,
+                                  status="open", first_seen=ago(5)))
+        s.add(ExternalFinding(seq=9, key="k9", check_id="tls-tls10", title="x", severity="medium", host="old.example.test", status="resolved",
+                              first_seen=ago(60), resolved_at=ago(2)))
+        s.commit()
+    snapshot_ago(30)
+    rep = full()
+    t = by_key(rep)["tls"]
+    assert t["affected"]["count"] == 1 and len(t["evidence"]["rows"]) == 1 and t["measure"]["count"] == 1
+    sl = t["since_last"]
+    assert (sl["new"], sl["fixed"], sl["last"]) == (1, 1, 1)
+    row = next(x for x in rep["changes_page"]["themes"] if x["short"] == "Old encryption accepted")
+    assert row["now"] == 1 and row["unit"] == "service"
+    assert t["title"].startswith("1 service still accepts")
+
+
+def test_singular_agreement_in_titles(empty_client):
+    with db.get_session(DEFAULT_ORG_ID) as s:
+        for i in range(6):
+            s.add(Asset(id=f"d{i}", name=f"db-{i}", type="sql_server", provider="azure", source="test"))
+        s.flush()
+        s.add(Finding(rule_id="AZ-SQL-001", asset_id="d0", title="public", severity="medium", source="test"))
+        s.commit()
+    t = by_key(full())["databases"]
+    assert t["title"] == "1 of 6 databases accepts connections from the internet"
+    assert t["lead"].startswith("This database can be reached") and " accepts connections from the internet" in t["summary"]

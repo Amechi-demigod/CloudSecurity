@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import modules
@@ -226,10 +226,22 @@ class Ctx:
         return list(self.db.scalars(select(Finding).where(Finding.status == "open", Finding.rule_id.in_(list(rule_ids)))
                                     .order_by(Finding.first_seen)))
 
+    def fixed_assets(self, rule_ids: Iterable[str]) -> list[Asset]:
+        """Resources whose finding of these rules was fixed during the period and has not come back (one per resource,
+        the same unit as the affected count)."""
+        rules = list(rule_ids)
+        open_ids = set(self.db.scalars(select(Finding.asset_id).where(Finding.status == "open", Finding.rule_id.in_(rules))))
+        rows = self.db.scalars(select(Finding).where(
+            Finding.rule_id.in_(rules), Finding.status == "resolved", Finding.close_reason.is_(None),
+            Finding.resolved_at >= self.start, Finding.resolved_at < self.now))
+        out: dict[str, Asset] = {}
+        for f in rows:
+            if f.asset_id not in open_ids:
+                out.setdefault(f.asset_id, f.asset)
+        return list(out.values())
+
     def fixed_findings(self, rule_ids: Iterable[str]) -> int:
-        return self.db.scalar(select(func.count()).select_from(Finding).where(
-            Finding.rule_id.in_(list(rule_ids)), Finding.status == "resolved", Finding.close_reason.is_(None),
-            Finding.resolved_at >= self.start, Finding.resolved_at < self.now)) or 0
+        return len(self.fixed_assets(rule_ids))
 
 
 def owner_summary(items: list[Item]) -> dict[str, Any]:

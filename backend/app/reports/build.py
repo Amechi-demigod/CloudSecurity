@@ -30,7 +30,6 @@ from ..models import (
     ReputationDomain,
     ReputationFinding,
     RiskOverride,
-    ScanRun,
     Vulnerability,
     VulnFeedStatus,
     utcnow,
@@ -42,7 +41,7 @@ from . import base, themes
 from .base import SEV_RANK, WHEN_LABEL, WHEN_ORDER, Ctx, Item, plural, short_day
 
 MAX_PLAN_ITEMS = 40  # a plan longer than this stops being a plan; the rest is in the console
-ACTIONS_PER_PAGE = 12  # only used to estimate the page count shown in the console
+ACTIONS_PER_PAGE = 10  # only used to estimate the page count shown in the console
 NOT_SEEN_DAYS = 7
 CLOUD, ENDPOINTS, VULNS, ASSETS, EXTERNAL = (modules.CLOUD, modules.ENDPOINTS, modules.VULNERABILITIES, modules.ASSETS,
                                             modules.EXTERNAL)
@@ -178,10 +177,10 @@ def _coverage(ctx: Ctx, ep: dict[str, Any] | None) -> dict[str, Any]:
                           {"k": "Google Cloud projects", "v": prov.get("gcp", 0)}, {"k": "Regions in use", "v": regions},
                           {"k": "Cloud resources", "v": f"{cloud_assets:,}"}]
         depth.append(_depth("Cloud settings", "every resource's configuration", len(accts), len(accts),
-                            f"{len(accts)} cloud account{'s' if len(accts) != 1 else ''} connected, read-only",
+                            f"{plural(len(accts), 'cloud account')} connected, read-only",
                             ("complete", "Complete") if accts else ("none", "Not connected")))
-        last = db.scalar(select(func.max(ScanRun.finished_at)).where(ScanRun.status == "succeeded"))
-        last_scans.append({"name": "Cloud scan", "when": short_day(last) if last else "never"})
+        last = db.scalar(select(func.max(Asset.last_seen)))  # the same source and time the theme pages cite
+        last_scans.append({"name": "Cloud inventory", "when": short_day(last) if last else "never"})
     servers_no_agent: list[str] = []
     blind_ids: list[str] = []
     stale_devices: list[Device] = []
@@ -196,7 +195,7 @@ def _coverage(ctx: Ctx, ep: dict[str, Any] | None) -> dict[str, Any]:
         servers = by_class.get("server", 0) + by_class.get("domain_controller", 0)
         boxes["Computers and servers"] = [{"k": "Laptops and desktops", "v": workstations}, {"k": "Servers with the agent", "v": servers}]
         depth.append(_depth("Software flaws on devices", "from the agent's software list", reporting, managed,
-                            f"{reporting} of {managed} devices reported in the last {NOT_SEEN_DAYS} days",
+                            f"{reporting} of {plural(managed, 'device')} reported in the last {NOT_SEEN_DAYS} days",
                             _status(reporting, managed) if managed else ("none", "No devices")))
         if missing:
             stale_devices = [d for d in db.scalars(select(Device).where(Device.status == "active").order_by(Device.last_seen_at))
@@ -237,7 +236,7 @@ def _coverage(ctx: Ctx, ep: dict[str, Any] | None) -> dict[str, Any]:
                                     {"k": "Public IP addresses", "v": ips}]
         last = db.scalar(select(func.max(ExternalScan.finished_at)))
         depth.append(_depth("Internet scan", "ports, web, TLS, known flaws", hosts, hosts,
-                            f"{hosts} hosts, last scan {short_day(last)}" if last else "no scan has run yet",
+                            f"{plural(hosts, 'host')}, last scan {short_day(last)}" if last else "no scan has run yet",
                             ("complete", "Complete") if last else ("none", "Not run")))
         graded = db.scalar(select(func.count()).select_from(ReputationDomain).where(ReputationDomain.grade.is_not(None))) or 0
         depth.append(_depth("Email domain checks", "SPF, DKIM, DMARC, look-alikes", graded, verified, f"{graded} of {verified} domains graded",
@@ -379,7 +378,8 @@ def _summary_page(themes_: list[dict], headline: dict, summary: dict, plan: dict
     lead = crit[:2] or themes_[:2]
     if lead:
         who = " and ".join(f"{t['affected']['count']} {t['affected']['noun']}" for t in lead)
-        title = f"{who} need action {'this week' if crit else 'soon'}"
+        single = len(lead) == 1 and lead[0]["affected"]["count"] == 1
+        title = f"{who} {'needs' if single else 'need'} action {'this week' if crit else 'soon'}"
     else:
         title = "No theme needs urgent action this period"
     ch = summary["changes"]
@@ -407,7 +407,7 @@ def _summary_page(themes_: list[dict], headline: dict, summary: dict, plan: dict
                       "sub": f"{miss} of {ep['managed']} not seen for {NOT_SEEN_DAYS}+ days: unknown, not safe" if miss else "Every device reported recently",
                       "tone": None})
     elif cov["assets_checked"]:
-        tiles.append({"n": f"{cov['assets_checked']:,}", "label": "cloud resources checked", "sub": "Read-only, from the connected accounts", "tone": None})
+        tiles.append({"n": f"{cov['assets_checked']:,}", "label": "cloud resource checked" if cov["assets_checked"] == 1 else "cloud resources checked", "sub": "Read-only, from the connected accounts", "tone": None})
     soon = [s for s in plan["steps"] if s["when"] in ("today", "this_week")][:3]
     week = " · ".join(f"{s['text'].rstrip('.')} ({s['owner']})" for s in soon)
     return {"title": title, "reason": reason, "tiles": tiles[:4],

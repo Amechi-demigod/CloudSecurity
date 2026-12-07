@@ -76,7 +76,7 @@
 {% set cov = r.coverage %}
 <section class="page" id="sec-coverage">
   <div class="kicker">2 · What {{ r.brand }} can see</div>
-  <h1>{% if cov.assets_checked %}{{ '{:,}'.format(cov.assets_checked) }} cloud resources checked{% else %}What was checked{% endif %}{% if cov.blind %}, with blind spots{% endif %}</h1>
+  <h1>{% if cov.assets_checked %}{{ '{:,}'.format(cov.assets_checked) }} cloud resource{{ '' if cov.assets_checked == 1 else 's' }} checked{% else %}What was checked{% endif %}{% if cov.blind %}, with blind spots{% endif %}</h1>
   <p class="intro">A report is only as good as its coverage. This page shows what was checked, how deeply, and where the blind spots are. No findings on an unchecked asset means unknown, not safe.</p>
   {% if cov.boxes %}
   <table class="grid" style="margin-top:4mm"><tr>
