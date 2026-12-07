@@ -50,6 +50,15 @@ def weasyprint_ready() -> bool:
 needs_pdf = pytest.mark.skipif(not weasyprint_ready(), reason="WeasyPrint system libraries (pango) are not installed")
 
 
+@pytest.fixture(autouse=True)
+def _reset_report_limiters():
+    from app.executive import api
+
+    api.send_limiter.reset()
+    api.pdf_limiter.reset()
+    yield
+
+
 def ago(days: int):
     return NOW - timedelta(days=days)
 
