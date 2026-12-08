@@ -55,6 +55,7 @@ from .network import api as network_api
 from .notifications import api as notifications_api
 from .notifications import settings as notification_settings
 from .notifications.worker import NotificationWorker, set_worker
+from .reports import api as overview_report_api
 from .security import BodySizeLimitMiddleware, SecurityHeadersMiddleware
 from .services.agent_update_auto import AgentUpdateWorker
 from .services.cloud_lifecycle import CloudPurgeWorker
@@ -305,6 +306,7 @@ def create_app() -> FastAPI:
     app.include_router(external_api.platform_router)  # /api/platform/external/*: approvals and dispute reviews
     app.include_router(executive_api.public_router)  # /api/reports/executive/unsubscribe: the signed link is the credential
     app.include_router(executive_api.router)  # /api/reports/executive/*: viewer reads / downloads, admin schedules
+    app.include_router(overview_report_api.router)  # /api/reports/overview/pdf: the Overview as a PDF, viewer
     app.include_router(compliance_api.router)  # /api/compliance/*: viewer reads / exports, admin schedules
     app.include_router(agent_updates_api.router)  # /api/updates/*: viewer reads, admin writes (all audited)
     app.include_router(approvals_api.router)  # /api/approvals/*: admin only (two-person rule)

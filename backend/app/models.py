@@ -679,6 +679,9 @@ class Device(TenantMixin, Base):
     software_count: Mapped[int] = mapped_column(Integer, default=0)
     # First check-in that reported pending OS updates (cleared when none are pending).
     updates_pending_since: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # When Sentrigis first recorded each issue code failing ({code: ISO time}); cleared when it passes. For failures that
+    # already existed when this was added, the clock starts at the first check-in after the upgrade. Used for fix-by dates.
+    issue_since: Mapped[dict | None] = mapped_column(JSON, default=dict, nullable=True)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # Agent auto-update: explicit ring membership (else by device_group / the
     # default ring), a pinned release (overrides the ring) and the last status

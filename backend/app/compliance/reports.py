@@ -27,7 +27,9 @@ from ..auth import audit
 from ..locks import LeaderLock
 from ..models import Organization, OrganizationMembership, User, utcnow
 from ..notifications.channels import _clip, _header_safe
-from . import catalog, checks, pdf, service
+from ..reports import compliance as report_data
+from ..reports import render
+from . import catalog, checks, service
 from .models import ComplianceReportSchedule
 
 log = logging.getLogger(__name__)
@@ -63,16 +65,16 @@ def org_name(db: Session) -> str:
     return org.name if org is not None else ""
 
 
-def build_pdf(db: Session, framework_ids: list[str], scope: checks.Scope, *, name: str = "",
+def build_pdf(db: Session, framework_ids: list[str], scope: checks.Scope, *, name: str = "", period: str = "monthly",
               now: datetime | None = None) -> tuple[bytes, list[dict]]:
-    """(PDF, per-framework summaries) for the session's organisation."""
+    """(PDF, per-framework summaries) for the session's organisation, built by the report engine (app/reports).
+
+    `period` (weekly | monthly | quarterly ...) is how far back the "since the last report" comparison looks.
+    Raises render.PdfUnavailable when WeasyPrint's system libraries are missing."""
     now = now or utcnow()
-    fws = [fw for fid in framework_ids if (fw := catalog.get(fid)) is not None]
-    results = service.evaluate_frameworks(db, fws, scope, now)
-    postures = [service.posture(db, fw, scope, results, now) for fw in fws]
-    data = pdf.render(postures, org_name=org_name(db), generated_at=now, scope_label=scope.label(),
-                      report_name=name)
-    return data, [{"name": p["framework"]["name"], **p["summary"]} for p in postures]
+    report = report_data.build(db, framework_ids, scope, name=name, period=period, now=now)
+    data = render.pdf(report, max_pages=render.MAX_PAGES_LONG)
+    return data, [{"name": f["name"], **f["summary"]} for f in report["frameworks"]]
 
 
 def render_email(*, org: str, report: str, summaries: list[dict], link: str | None) -> tuple[str, str, str]:
@@ -139,7 +141,11 @@ def send_report(db: Session, sched: ComplianceReportSchedule, *, now: datetime |
         out.errors.append("no platform mail server configured (PLATFORM_SMTP_HOST)")
     else:
         try:
-            data, summaries = build_pdf(db, fids, scope, name=sched.name, now=now)
+            data, summaries = build_pdf(db, fids, scope, name=sched.name, period=sched.frequency, now=now)
+        except render.PdfUnavailable:
+            log.error("compliance report %s: the PDF engine (WeasyPrint) is not available", sched.id)
+            data, summaries = b"", []
+            out.errors.append("the PDF engine is not available on this server")
         except Exception:
             log.exception("building compliance report %s failed", sched.id)
             data, summaries = b"", []

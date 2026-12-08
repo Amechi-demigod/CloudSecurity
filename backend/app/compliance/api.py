@@ -23,6 +23,7 @@ from .. import mailer
 from ..auth import RateLimiter, audit, client_ip, require_admin, require_viewer
 from ..db import get_db
 from ..models import User, utcnow
+from ..reports import render
 from . import catalog, checks, reports, service
 from .models import FREQUENCIES, ComplianceReportSchedule
 
@@ -96,6 +97,8 @@ def export_csv(request: Request, framework_id: str = FrameworkId, account: str |
 def export_pdf(request: Request, frameworks: str = Query(..., max_length=400,
                                                          description="Comma-separated framework ids"),
                account: str | None = AccountQ, device_group: str | None = GroupQ,
+               period: Literal["weekly", "monthly", "quarterly"] = Query(
+                   "monthly", description="How far back the 'since the last report' comparison looks"),
                user: User = Depends(require_viewer), db: Session = Depends(get_db)):
     ids = list(dict.fromkeys(f.strip() for f in frameworks.split(",") if f.strip()))
     if not ids or len(ids) > len(catalog.frameworks()):
@@ -105,7 +108,10 @@ def export_pdf(request: Request, frameworks: str = Query(..., max_length=400,
     scope = _scope(account, device_group)
     if not pdf_limiter.hit(f"user:{user.id}", PDF_LIMIT, PDF_WINDOW):
         raise HTTPException(429, "too many PDF exports; try again later", headers={"Retry-After": "60"})
-    data, _ = reports.build_pdf(db, ids, scope)
+    try:
+        data, _ = reports.build_pdf(db, ids, scope, period=period)
+    except render.PdfUnavailable as e:
+        raise HTTPException(503, "The compliance PDF is not available on this server (PDF engine missing)") from e
     audit(db, "compliance_report_exported", actor=user, ip=client_ip(request), format="pdf", frameworks=ids,
           scope=scope.key, size_bytes=len(data))
     db.commit()
