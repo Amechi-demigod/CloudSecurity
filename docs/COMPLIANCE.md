@@ -195,9 +195,15 @@ Rules the report follows:
   first-seen date against the start of the period ("+3 new", "none new"). It reads "No earlier report to compare
   with yet" without a comparison snapshot, and "Not tracked for this control yet" for checks whose items carry no
   first-seen date (device settings, inventory freshness).
-* **Fix-by date.** From the fixed rule in `services/vuln_sla.py` (critical 7 days, high 14, medium 30, low 90; known
-  exploited 14 days), counted from the item's first-seen date; the earliest date among the control's items. A
-  control whose items hold no severity and start date (device settings, directory items) shows "Not dated".
+* **Fix-by date.** The earliest date among the control's items (said as "oldest of N" when several fail).
+  Cloud findings and software flaws: the fixed rule in `services/vuln_sla.py` (critical 7 days, high 14, medium 30, low 90;
+  known exploited 14 days) from the first-seen date. Device settings: disk encryption off 14 days, host firewall off 14,
+  screen lock off 30, antivirus signatures out of date 30, from the time Sentrigis **first recorded** the failure
+  (`devices.issue_since`, set at the check-in that first reports it and cleared when the check passes; failures that
+  already existed at the upgrade start their clock at the first check-in after it, so the date can be later than when the
+  failure began). The deadlines are the `DEVICE_FIX_DAYS_*` settings (below). Checks with no rule yet (OS updates grace,
+  devices silent for a week, Secure Boot, antivirus real-time off, Linux hardening, directory and inventory checks)
+  show "Not dated".
 * **Owner** follows the Executive report: a tag (owner, team, ...), the resource group, the device group or the
   assigned person; "Unassigned" when none exists. For a control with more than 25 failing items it is taken from the
   first 25 listed.
@@ -263,6 +269,7 @@ Session-authenticated, under `/api/compliance`:
 | `COMPLIANCE_REPORT_MAX_BYTES` | 8388608 | largest PDF emailed (256 KiB - 20 MiB) |
 | `COMPLIANCE_REPORT_WORKER_ENABLED` | true | internal (tests) |
 | `DASHBOARD_SLA_CRITICAL_DAYS` / `DASHBOARD_SLA_HIGH_DAYS` | 7 / 30 | SLA of the `vuln:*_sla` checks |
+| `DEVICE_FIX_DAYS_DISK_ENCRYPTION` / `_FIREWALL` / `_SCREEN_LOCK` / `_AV_SIGNATURES` | 14 / 14 / 30 / 30 | Fix-by deadline in days of a failing device setting in the PDF report (more than 0, at most 3650) |
 
 ## Adding a framework
 

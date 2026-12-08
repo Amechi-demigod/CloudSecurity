@@ -182,6 +182,7 @@ def apply_checkin(db: Session, device: Device, body: CheckinRequest, ip: str | N
                      .order_by(DevicePostureSnapshot.id.desc()).limit(1))
     current = device_issues(device, now)
     issues = [i["code"] for i in current]
+    record_issue_times(device, issues, now)
     device_source.issues_raised(db, device, current, set(prev) if prev is not None else None)
     collected = body.collected_at
     if collected is not None and collected.tzinfo is not None:
@@ -346,6 +347,23 @@ WIPE_PENDING_STATES = ("queued", "acknowledged", "started")
 # Remote actions that are never queued directly: they need a two-person approval
 # (app/services/approvals.py), or for low-risk scripts go through /api/scripts/run.
 APPROVAL_COMMANDS = ("wipe_device", "run_script")
+
+
+def record_issue_times(device: Device, codes: list[str], now: datetime) -> None:
+    """Remember when each failing check was first seen failing; forget it when the check passes (fix-by dates start here)."""
+    since = {c: t for c, t in (device.issue_since or {}).items() if c in codes}
+    for c in codes:
+        since.setdefault(c, now.replace(microsecond=0).isoformat())
+    if since != (device.issue_since or {}):
+        device.issue_since = since
+
+
+def issue_first_seen(device: Device, code: str) -> datetime | None:
+    raw = (device.issue_since or {}).get(code)
+    try:
+        return datetime.fromisoformat(raw).replace(tzinfo=None) if raw else None
+    except (TypeError, ValueError):
+        return None
 
 
 def device_issues(device: Device, now: datetime | None = None) -> list[dict[str, str]]:

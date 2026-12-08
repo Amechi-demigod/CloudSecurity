@@ -480,3 +480,114 @@ def test_service_posture_is_untouched_by_the_report(client):
         before = service.posture(s, catalog.get("cis"), checks.Scope())["summary"]
     rep = report()
     assert rep["frameworks"][0]["summary"] == before
+
+
+# ----------------------------------------------------------------------------- device settings: fix-by deadlines
+def _checkin(agent, **posture):
+    from tests.test_devices import windows_checkin
+
+    body = windows_checkin()
+    body["collected_at"] = utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+    body["posture"].update(posture)
+    assert agent.post("/api/agent/checkin", json=body).status_code == 200
+
+
+def _agent(c, hostname="LAPTOP-9"):
+    from tests.test_devices import agent_client, enroll, new_token
+
+    agent = agent_client(c.app)
+    r = enroll(agent, new_token(c), machine_id="e" * 64, hostname=hostname)
+    assert r.status_code == 200, r.text
+    agent.headers["Authorization"] = f"Bearer {r.json()['device_secret']}"
+    return agent, r.json()["device_id"]
+
+
+def _device(did):
+    with db.get_session(DEFAULT_ORG_ID) as s:
+        return dict(s.get(Device, did).issue_since or {})
+
+
+def test_deadlines_for_device_settings_live_next_to_the_sla_values_and_can_be_overridden(monkeypatch):
+    from app import config
+    from app.services import vuln_sla
+
+    assert {c: vuln_sla.device_fix_days(c) for c in vuln_sla.DEVICE_FIX_SETTINGS} == {
+        "disk_encryption_off": 14, "firewall_off": 14, "screen_lock_off": 30, "av_signatures_outdated": 30}
+    assert vuln_sla.device_fix_days("secure_boot_off") is None and vuln_sla.device_fix_days("inactive") is None
+    monkeypatch.setenv("DEVICE_FIX_DAYS_FIREWALL", "21")
+    config.reload_settings()
+    assert vuln_sla.device_fix_days("firewall_off") == 21
+    monkeypatch.delenv("DEVICE_FIX_DAYS_FIREWALL")
+    config.reload_settings()
+
+
+def test_first_failed_is_recorded_on_fail_kept_while_failing_and_cleared_on_pass(empty_client):
+    agent, did = _agent(empty_client)
+    _checkin(agent)
+    assert _device(did) == {}
+    _checkin(agent, firewall={"status": "fail", "detail": "off"})
+    first = _device(did)["firewall_off"]
+    _checkin(agent, firewall={"status": "fail", "detail": "off"}, disk_encryption={"status": "fail", "detail": "off"})
+    since = _device(did)
+    assert since["firewall_off"] == first and "disk_encryption_off" in since  # the clock of a failing check is not restarted
+    _checkin(agent, disk_encryption={"status": "fail", "detail": "off"})
+    assert set(_device(did)) == {"disk_encryption_off"}  # firewall passes again: cleared
+    _checkin(agent)
+    assert _device(did) == {}
+
+
+def _failing_device(code_posture: dict, days_ago: int, code: str, name="PC-D1"):
+    with db.get_session(DEFAULT_ORG_ID) as s:
+        s.add(Device(hostname=name, os_family="windows", os_name="Windows 11", status="active", device_class="workstation", last_seen_at=NOW,
+                     last_checkin_at=NOW, enrolled_at=NOW, posture=code_posture, issue_since={code: (NOW - timedelta(days=days_ago)).isoformat()}))
+        s.commit()
+
+
+@pytest.mark.parametrize("posture,code,days,check", [
+    ({"disk_encryption": {"status": "fail", "detail": "off"}}, "disk_encryption_off", 14, "endpoint:disk_encryption"),
+    ({"firewall": {"status": "fail", "detail": "off"}}, "firewall_off", 14, "endpoint:firewall"),
+    ({"screen_lock": {"status": "fail", "detail": "off"}}, "screen_lock_off", 30, "endpoint:screen_lock"),
+    ({"antivirus": {"status": "pass", "data": {"signature_age_days": 99}}}, "av_signatures_outdated", 30, "endpoint:av_signatures"),
+])
+def test_each_device_check_has_its_deadline_counted_from_the_first_recorded_failure(empty_client, posture, code, days, check):
+    _failing_device(posture, 3, code)
+    step = next(s for s in report(("cis", "iso27001-2022", "soc2-2017", "nist-csf-2.0", "pci-dss-4.0"))["plan"]["steps"] if s["check_id"] == check)
+    fb = step["fix_by"]
+    assert fb["overdue_days"] is None and fb["date"] == (NOW - timedelta(days=3) + timedelta(days=days)).date().isoformat()
+    assert f"{days} days (device setting)" in fb["sub"] and fb["state"] == f"{days - 4} days left"
+    assert step["band"] == (1 if days == 14 else 2)
+
+
+def test_overdue_device_setting_lands_in_the_overdue_band_and_oldest_device_wins(empty_client):
+    _failing_device({"firewall": {"status": "fail", "detail": "off"}}, 20, "firewall_off", "PC-OLD")
+    _failing_device({"firewall": {"status": "fail", "detail": "off"}}, 2, "firewall_off", "PC-NEW")
+    rep = report(("cis", "iso27001-2022", "soc2-2017", "nist-csf-2.0", "pci-dss-4.0"))
+    step = next(s for s in rep["plan"]["steps"] if s["check_id"] == "endpoint:firewall")
+    assert step["band"] == 0 and step["fix_by"]["overdue_days"] == 6 and "14 days (device setting), oldest of 2" in step["fix_by"]["sub"]
+    assert any(c["fix_by"]["overdue_days"] == 6 for f in rep["frameworks"] for c in f["failed"] if "endpoint:firewall" in c["check_ids"])
+    html = render.html(rep)
+    assert "6 days overdue" in html
+
+
+def test_a_failure_not_recorded_yet_is_not_dated_and_says_why(empty_client):
+    with db.get_session(DEFAULT_ORG_ID) as s:  # failing before the upgrade: nothing recorded until the next check-in
+        s.add(Device(hostname="PC-OLD2", os_family="windows", os_name="Windows 11", status="active", device_class="workstation", last_seen_at=NOW,
+                     last_checkin_at=NOW, enrolled_at=NOW, posture={"disk_encryption": {"status": "fail", "detail": "off"}}))
+        s.commit()
+    rep = report(("cis", "iso27001-2022", "soc2-2017", "nist-csf-2.0", "pci-dss-4.0"))
+    step = next(s for s in rep["plan"]["steps"] if s["check_id"] == "endpoint:disk_encryption")
+    assert step["fix_by"]["label"] == "Not dated" and step["band"] == 3 and "clock starts at the next device check-in" in step["fix_by"]["sub"]
+
+
+def test_checks_without_a_rule_stay_not_dated(empty_client):
+    _failing_device({"secure_boot": {"status": "fail", "detail": "off"}}, 40, "secure_boot_off")
+    rep = report(("cis", "iso27001-2022", "soc2-2017", "nist-csf-2.0", "pci-dss-4.0"))
+    steps = [s for s in rep["plan"]["steps"] if s["check_id"] == "endpoint:secure_boot"]
+    assert steps and steps[0]["fix_by"]["label"] == "Not dated" and steps[0]["fix_by"]["sub"] == "no fix-by rule for this check yet"
+
+
+def test_method_states_device_deadlines_and_that_the_clock_starts_at_first_recording(empty_client):
+    defs = {d["term"]: d["text"] for d in report(("cis",))["method"]["definitions"]}
+    t = defs["Fix-by date"]
+    assert "disk encryption off 14 days" in t and "host firewall off 14" in t and "screen lock off 30" in t and "antivirus signatures out of date 30" in t
+    assert "the clock starts when Sentrigis first recorded the failure" in t and "oldest item" in t

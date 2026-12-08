@@ -133,8 +133,14 @@ def _owner_of(ctx: Ctx, it: dict[str, Any], devices: dict[str, Device]) -> base.
 
 
 def _due(it: dict[str, Any], now: datetime) -> dict[str, Any] | None:
-    sev, since = it.get("severity"), it.get("since")
-    if sev not in SEV_RANK or not isinstance(since, datetime):
+    since = it.get("since")
+    if not isinstance(since, datetime):
+        return None
+    if it.get("fix_days"):  # a device setting: its own deadline, counted from when Sentrigis first recorded the failure
+        days = float(it["fix_days"])
+        return vuln_sla.due_after(since, days, f"{days:g} days (device setting)", now=now)
+    sev = it.get("severity")
+    if sev not in SEV_RANK:
         return None
     return vuln_sla.fix_due(since, sev, kev=bool(it.get("kev")), now=now)
 
@@ -142,10 +148,14 @@ def _due(it: dict[str, Any], now: datetime) -> dict[str, Any] | None:
 def _fix_by(items: list[dict[str, Any]], now: datetime) -> dict[str, Any]:
     dues = [d for d in (_due(it, now) for it in items) if d]
     if not dues:
-        return {"date": None, "label": "Not dated", "sub": "no severity and start date held for this control", "overdue_days": None, "tone": None}
+        waiting = any(it.get("fix_days") for it in items)
+        sub = ("the start of the failure is not recorded yet; the clock starts at the next device check-in" if waiting
+               else "no fix-by rule for this check yet")
+        return {"date": None, "label": "Not dated", "sub": sub, "overdue_days": None, "tone": None}
     first = min(dues, key=lambda d: d["due_at"])
     od = first["overdue_days"]
-    return {"date": first["due_at"].date().isoformat(), "label": day(first["due_at"]), "sub": first["basis"], "overdue_days": od,
+    sub = first["basis"] + (f", oldest of {len(dues)}" if len(dues) > 1 else "")
+    return {"date": first["due_at"].date().isoformat(), "label": day(first["due_at"]), "sub": sub, "overdue_days": od,
             "tone": "bad" if od else None,
             "state": f"{od} day{'' if od == 1 else 's'} overdue" if od else f"{first['days_left']} day{'' if first['days_left'] == 1 else 's'} left"}
 
@@ -349,14 +359,16 @@ DEFINITIONS = (
     ("Not tested (no data)", "Checks are mapped, but nothing in scope could be evaluated, for example AWS rules in an organisation without an AWS account."),
     ("Manual evidence only", "No automated check is mapped to this control. Sentrigis does not assess it."),
     ("Score", "Controls without failing evidence (passed automatically, plus passed but also needing a document) divided by the controls assessed automatically. Not an audit result."),
-    ("Fix-by date", "Set by the rule below from the date Sentrigis first saw the problem and its severity: critical {critical} days, high {high}, medium {medium}, low {low}; known exploited flaws {kev} days or the date CISA states."),
+    ("Fix-by date", "Set by a fixed rule from the date Sentrigis first saw the problem. Cloud findings and software flaws by severity: critical {critical} days, high {high}, medium {medium}, low {low}; known exploited flaws {kev} days or the date CISA states. Device settings: disk encryption off {disk} days, host firewall off {firewall}, screen lock off {screen}, antivirus signatures out of date {av}. For device settings the clock starts when Sentrigis first recorded the failure, which can be later than when it began. Where several items fail one control, the date shown is the oldest item's. Checks with no rule yet show \"Not dated\"."),
     ("Owner", "From resource tags (owner, team), resource groups, device groups, or the person an IT asset is assigned to. \"Unassigned\" means none was found."),
 )
 
 
 def _method(fws: list[catalog.Framework], src: dict[str, dict[str, Any]], used: set[str], disclaimer: str) -> dict[str, Any]:
     sla = vuln_sla.SLA_DAYS
-    defs = [{"term": t, "text": x.format(critical=sla["critical"], high=sla["high"], medium=sla["medium"], low=sla["low"], kev=vuln_sla.KEV_DEFAULT_DAYS)}
+    dev = {k: f"{vuln_sla.device_fix_days(c):g}" for k, c in (("disk", "disk_encryption_off"), ("firewall", "firewall_off"),
+                                                              ("screen", "screen_lock_off"), ("av", "av_signatures_outdated"))}
+    defs = [{"term": t, "text": x.format(critical=sla["critical"], high=sla["high"], medium=sla["medium"], low=sla["low"], kev=vuln_sla.KEV_DEFAULT_DAYS, **dev)}
             for t, x in DEFINITIONS]
     return {
         "how": ("Each framework file maps a control to the checks Sentrigis already runs. The report evaluates those checks once, in the scope shown "

@@ -36,7 +36,7 @@ from sqlalchemy.orm import Session
 from ..directory.models import FINDING_TYPES, DirectoryFinding, DirectorySource
 from ..engine import posture
 from ..models import Asset, Device, Finding, ScanRun, Vulnerability, utcnow
-from ..services import dashboards
+from ..services import dashboards, vuln_sla
 from ..services import devices as device_svc
 
 ITEMS = 25  # failing objects listed per check (the console links to the full list)
@@ -238,9 +238,16 @@ def _endpoint(db: Session, ids: list[str], scope: Scope, now: datetime) -> dict[
         link = f"/devices?issue={code}"
         r = Result(cid, "endpoint", title, status, failing=len(bad), total=len(applicable), link=link,
                    detail="" if applicable else "no active device reports this check")
+        days = vuln_sla.device_fix_days(code)
         for d in bad[:ITEMS]:
-            r.items.append({"label": d.hostname, "detail": issues[d.id][code].get("detail") or "",
-                            "link": f"/devices/{d.id}", "device_id": d.id})
+            item = {"label": d.hostname, "detail": issues[d.id][code].get("detail") or "", "link": f"/devices/{d.id}",
+                    "device_id": d.id}
+            if days is not None:  # a deadline exists for this setting: counted from when it was first recorded failing
+                item["fix_days"] = days
+                first = device_svc.issue_first_seen(d, code)
+                if first is not None:
+                    item["since"] = first
+            r.items.append(item)
         out[cid] = r
     return out
 
