@@ -50,3 +50,39 @@ def clean(stored: dict | None) -> dict | None:
     w = stored.get("widths")
     widths = {k: v for k, v in w.items() if k in known and v in WIDTHS} if isinstance(w, dict) else {}
     return {"order": list(dict.fromkeys(order)), "hidden": list(dict.fromkeys(hidden)), "widths": widths}
+
+
+# The widgets as the Overview shows them: (id, title, module it needs or None, on by default). Keep in sync with
+# frontend/src/components/overview/widgets.ts (a test compares the two lists).
+WIDGET_DEFS: tuple[tuple[str, str, str | None, bool], ...] = (
+    ("summary", "Summary", None, True),
+    ("cloudSev", "Cloud issues by severity", "cloud", True),
+    ("vulnSev", "Vulnerabilities by severity", "vulnerabilities", True),
+    ("extSev", "Internet-facing by severity", "external", True),
+    ("attention", "Needs your attention", None, True),
+    ("trend", "New vs fixed", None, True),
+    ("compliance", "Compliance", None, True),
+    ("kpis", "Key numbers", None, False),
+    ("risk", "Overall risk score", None, False),
+    ("top", "Riskiest assets", None, False),
+    ("age", "Open issues by age", None, False),
+    ("category", "Cloud issues by type", "cloud", False),
+)
+assert tuple(w[0] for w in WIDGET_DEFS) == WIDGET_IDS
+
+
+def visible_widgets(stored: dict | None, enabled_modules: list[str]) -> list[str]:
+    """The widget ids the Overview shows, in display order, for an organisation with these modules: the saved layout
+    (`clean`ed) over the defaults, the same rule as `resolve` in the frontend. Widths do not matter in a PDF."""
+    saved = clean(stored)
+    on = {w[0]: w[3] for w in WIDGET_DEFS}
+    order = [w[0] for w in WIDGET_DEFS]
+    if saved:
+        mentioned, hidden = saved["order"], set(saved["hidden"])
+        for i in mentioned:
+            on[i] = i not in hidden
+        for i in hidden:
+            on[i] = False
+        order = mentioned + [i for i in order if i not in mentioned]
+    need = {w[0]: w[2] for w in WIDGET_DEFS}
+    return [i for i in order if on[i] and (need[i] is None or need[i] in enabled_modules)]

@@ -1,0 +1,55 @@
+{% extends "_shell.html" %}
+{% import "_macros.html" as m %}
+{% block title %}Overview report - {{ r.organization }}{% endblock %}
+{% block body %}
+
+{% set h = r.headline %}
+{{ m.cover("Overview report", ["Security overview"], r.organization,
+   "The numbers on your " ~ r.brand ~ " Overview, in the order your administrators chose: what is open, what changed over the last " ~ r.period.words ~ ", and the items to look at first, with who owns them.",
+   ([{"text": "Risk score " ~ h.score ~ " / 100", "cls": "navy"}] if h.score is not none else []) +
+   ([{"text": h.open ~ " open issue" ~ ("" if h.open == 1 else "s"), "cls": "navy"}] if h.open else [{"text": "No open issues", "cls": "navy"}]) +
+   ([{"text": h.serious ~ " critical or high", "cls": "red"}] if h.serious else []),
+   [("Scope", r.scope), ("Period", r.period.label), ("Data as of", r.data_as_of), ("Report ID", r.report_id)],
+   "Generated automatically by " ~ r.brand ~ " from the organisation's own data. The same figures as the Overview page.", r.brand) }}
+
+<section class="page" id="sec-widgets">
+  <div class="kicker">Overview · {{ r.scope }}</div>
+  <h1>{% if r.widgets %}{{ r.widgets|length }} section{{ '' if r.widgets|length == 1 else 's' }}, as arranged on your Overview{% else %}Nothing is switched on in the Overview{% endif %}</h1>
+  <p class="intro">Period: the last {{ r.period.words }} ({{ r.period.label }}). "Since last period" compares with the daily snapshot taken one period earlier; where none exists it says so.</p>
+  {% for w in r.widgets %}
+  <div class="widget" id="w-{{ w.id }}">
+    <div class="cap">{{ loop.index }} · {{ w.title }}</div>
+    {% if w.empty %}
+    <p class="p9">{{ w.empty }}</p>
+    {% else %}
+    {% if w.numbers %}
+    <table class="grid" style="margin-top:1mm"><tr>{% for n in w.numbers %}<td class="tile num {{ 'bad' if n.tone == 'bad' else '' }}"><div class="n {{ 'tone-good' if n.tone == 'good' else '' }}">{{ n.value }}</div><div class="s">{{ n.label }}</div></td>{% endfor %}</tr></table>
+    {% endif %}
+    <p class="lead">{{ w.sentence }}</p>
+    {% if w.chart %}<div class="chartbox">{{ w.chart }}</div>{% endif %}
+    {% if w.legend %}<div class="legend">{% for l in w.legend %}<span class="sw" style="background:{{ l.color }}"></span>{{ l.label }} {{ '{:,}'.format(l.count) }}{% endfor %}</div>{% endif %}
+    {% if w.rows %}
+    <div class="block" style="margin-top:3mm">{% if w.caption %}<div class="cap grey">{{ w.caption }}</div>{% endif %}
+    <table class="ev"><tr>{% for c in w.columns %}<th style="width:{{ w.widths[loop.index0] }}">{{ c }}</th>{% endfor %}</tr>
+    {% for row in w.rows %}<tr>{% for c in row %}<td>{{ m.cellhtml(c) }}</td>{% endfor %}</tr>{% endfor %}
+    </table></div>
+    {% endif %}
+    {% if w.note %}<p class="more">{{ w.note }}</p>{% endif %}
+    {% endif %}
+  </div>
+  {% endfor %}
+</section>
+
+{% set md = r.method %}
+<section class="page" id="sec-method">
+  <div class="kicker">Method, sources and limits</div>
+  <h1>How this report was made</h1>
+  <div class="block" style="margin-top:3mm"><h2>Where the numbers come from</h2><p class="p9">{{ md.how }}</p></div>
+  <div class="block"><h2>What "since last period" means</h2><p class="p9">{{ md.change }}</p>
+    <p class="p9" style="margin-top:1.5mm">{% if md.snapshot %}An earlier snapshot was found for {{ md.compare_day }}.{% elif md.history_since %}No snapshot as old as {{ md.compare_day }} exists yet; history starts on {{ md.history_since }}.{% else %}No snapshot history exists yet.{% endif %}</p></div>
+  <div class="block"><h2>Who owns an item</h2><p class="p9">{{ md.owner }}</p></div>
+  <div class="block"><h2>Fix-by targets</h2><p class="p9">In Key numbers, a cloud issue counts as fixed on time when it was fixed within {{ '%g'|format(md.sla.critical) }} days (critical) or {{ '%g'|format(md.sla.high) }} days (high) of first being seen. These targets are set in the server settings.</p></div>
+  {% if md.hidden %}<div class="block"><h2>Not in this report</h2><p class="p9">{{ md.hidden|join(', ') }}. These are switched off in Customize or need a module your organisation does not have.</p></div>{% endif %}
+  <div class="note"><h2>Limits</h2><p>{{ md.limits }}</p></div>
+</section>
+{% endblock %}

@@ -183,3 +183,29 @@ table.def td { padding: 1.6mm 2mm 1.6mm 0; border-top: 0.4pt solid #eef0f4; font
 table.def tr:first-child td { border-top: 0; }
 a.pageref { color: inherit; text-decoration: none; }
 a.pageref::after { content: target-counter(attr(href), page); }
+
+/* compliance and Overview reports */
+.fwcard { border: 0.4pt solid #e3e6ec; border-radius: 3mm; padding: 3.4mm 4mm; margin-top: 4mm; break-inside: avoid; }
+table.fwhead { width: 100%; table-layout: fixed; border-collapse: collapse; }
+table.fwhead td { vertical-align: middle; }
+.fwscore { font-size: 28pt; font-weight: 800; line-height: 1; color: #14213d; }
+.fwcard .small { font-size: 8pt; color: #5b6678; }
+.fwname { font-size: 12pt; font-weight: 700; }
+.fwtrend { font-size: 9.3pt; margin-top: 1mm; line-height: 1.4; }
+table.counts { margin-top: 3mm; }
+table.counts td.tile { padding: 2mm 2.4mm; }
+table.counts .n { font-size: 16pt; }
+.ctl { border-top: 0.4pt solid #eef0f4; padding: 2.6mm 0; break-inside: avoid; }
+.ctl > table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+.ctl td { vertical-align: top; padding-right: 2.4mm; font-size: 9pt; line-height: 1.4; }
+.ctl td.side { font-size: 8.8pt; border-left: 0.4pt solid #eef0f4; padding-left: 2.6mm; padding-right: 0; }
+.ctl td.side > div { margin-bottom: 1.4mm; }
+table.evc td { font-size: 8.6pt; }
+.metric-row { border-top: 0.4pt solid #eef0f4; padding: 2.4mm 0; break-inside: avoid; }
+.widget { margin-top: 5mm; break-inside: avoid-page; }
+.widget .wtitle { font-size: 12.5pt; font-weight: 800; margin: 0; }
+.widget .lead { margin-top: 1.4mm; }
+.legend { font-size: 8.3pt; color: #5b6678; margin-top: 1mm; }
+.legend .sw { display: inline-block; width: 2.6mm; height: 2.6mm; border-radius: 0.6mm; margin: 0 1mm 0 2.4mm; vertical-align: middle; }
+.chartbox { margin-top: 2.5mm; }
+.chartbox svg { display: block; }

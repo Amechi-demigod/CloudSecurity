@@ -1,0 +1,154 @@
+{% extends "_shell.html" %}
+{% import "_macros.html" as m %}
+{% block title %}Compliance report - {{ r.organization }}{% endblock %}
+{% macro pct(x) %}{% if x is none %}n/a{% else %}{{ '%g'|format(x) }}%{% endif %}{% endmacro %}
+{% macro tone_cls(t) %}{{ 'tone-bad' if t == 'bad' else ('tone-good' if t == 'good' else ('tone-warn' if t == 'warn' else '')) }}{% endmacro %}
+{% block body %}
+
+{# ------------------------------------------------------------------ cover #}
+{% set nfail = r.totals.failed %}
+{{ m.cover("Automated evidence", ["Compliance", "report"], r.organization,
+   "What " ~ r.brand ~ " could check automatically against " ~ ("this framework" if r.frameworks|length == 1 else "these frameworks") ~ ", which controls failed and why, the evidence behind each result, and the order to fix things in.",
+   r.cover_pills,
+   [("Scope", r.scope), ("Period", r.period.label), ("Data as of", r.data_as_of), ("Report ID", r.report_id)],
+   "Automated evidence, not a certification. Generated automatically by " ~ r.brand ~ " from the organisation's own data." ~ (" Report: " ~ r.name ~ "." if r.name else ""), r.brand) }}
+
+{# ------------------------------------------------------------------ summary per framework #}
+<section class="page" id="sec-summary">
+  <div class="kicker">1 · Summary by framework</div>
+  <h1>{% if nfail %}{{ nfail }} control{{ '' if nfail == 1 else 's' }} failed{% if r.frameworks|length > 1 %} across {{ r.frameworks|length }} frameworks{% endif %}{% else %}No control failed in this scope{% endif %}</h1>
+  <p class="intro">Scope: {{ r.scope }}. Each score is the share of the automatically assessed controls without failing evidence. It is not an audit result.</p>
+  {% for f in r.frameworks %}
+  {% set s = f.summary %}{% set t = f.trend %}
+  <div class="fwcard">
+    <table class="fwhead"><tr>
+      <td style="width:40mm"><div class="fwscore {{ 'tone-bad' if t.direction == 'worse' else '' }}">{{ pct(s.score) }}</div><div class="small">{% if s.score is none %}no control could be assessed{% else %}score now{% endif %}</div></td>
+      <td>
+        <div class="fwname">{{ f.name }}<span class="sub"> · version {{ f.version }}</span></div>
+        <div class="fwtrend {{ 'tone-good' if t.direction == 'better' else ('tone-bad' if t.direction == 'worse' else '') }}">{{ t.text }}</div>
+        {% if t.state == 'compared' and t.fail_before is not none and t.fail_before != s.fail %}<div class="sub">Failed controls: {{ t.fail_before }} then, {{ s.fail }} now.</div>{% endif %}
+      </td>
+      <td style="width:40mm">{% if f.spark %}<svg width="{{ f.spark.w }}" height="{{ f.spark.h }}" viewBox="0 0 {{ f.spark.w }} {{ f.spark.h }}" role="img"><polyline points="{{ f.spark.line }}" fill="none" stroke="#2f5bea" stroke-width="1.6"/></svg><div class="sub">Score, {{ f.spark.n }} daily snapshots</div>{% else %}<div class="sub">No score history yet (a line appears once two daily snapshots exist).</div>{% endif %}</td>
+    </tr></table>
+    <table class="grid counts"><tr>
+      <td class="tile"><div class="n tone-good">{{ s.pass }}</div><div class="s">passed</div></td>
+      <td class="tile"><div class="n">{{ s.partial }}</div><div class="s">passed, need manual evidence</div></td>
+      <td class="tile {{ 'bad' if s.fail else '' }}"><div class="n">{{ s.fail }}</div><div class="s">failed</div></td>
+      <td class="tile"><div class="n">{{ s.no_data }}</div><div class="s">not tested (no data)</div></td>
+      <td class="tile"><div class="n">{{ s.manual }}</div><div class="s">manual evidence only</div></td>
+    </tr></table>
+    <p class="sub" style="margin-top:1.4mm">{{ s.total }} controls in total; {{ s.assessed }} assessed automatically ({{ pct(s.coverage) }} of them). Details: <a class="pageref" href="#fw-{{ f.id }}"></a>.</p>
+  </div>
+  {% endfor %}
+</section>
+
+{# ------------------------------------------------------------------ one block per framework #}
+{% for f in r.frameworks %}
+<section class="page" id="fw-{{ f.id }}">
+  <div class="kicker">2 · {{ f.short_name }} · failed controls</div>
+  <h1>{% if f.failed %}{{ f.failed|length }} failed control{{ '' if f.failed|length == 1 else 's' }}, grouped by cause{% else %}No failed controls{% endif %}</h1>
+  {% if f.failed %}
+  <p class="intro">Controls that share a cause are grouped under it. For each: why it failed, the systems affected, who should act, the fix-by date and what changed since the last report.</p>
+  {% for g in f.failed_groups %}
+  <div class="block"><div class="cap">{{ 'Theme' if g.kind == 'theme' else 'Control family' }} · {{ g.title }}</div>
+  {% for c in g.controls %}
+  <div class="ctl"><table><tr>
+    <td style="width:19mm"><span class="idtag sev-{{ c.severity or 'none' }}">{{ c.id }}</span></td>
+    <td><b>{{ c.title }}</b>
+      <p class="p9" style="margin-top:0.8mm">{{ c.why }}</p>
+      <p class="sub" style="margin-top:0.8mm">Affected: {{ c.systems.names|join(', ') }}{% if c.systems.more %} and {{ c.systems.more }} more{% endif %}{% if not c.systems.names %}{{ c.systems.count }} {{ c.systems.unit }}{% endif %}</p></td>
+    <td style="width:52mm" class="side">
+      <div><span class="fk">Owner</span><br>{{ m.owner_cell(c.owner, c.owner_note) }}</div>
+      <div><span class="fk">Fix by</span><br><span class="{{ tone_cls(c.fix_by.tone) }}">{{ c.fix_by.label }}</span>{% if c.fix_by.state %} <span class="sub">({{ c.fix_by.state }})</span>{% endif %}<br><span class="sub">{{ c.fix_by.sub }}</span></div>
+      <div><span class="fk">Since last report</span><br><span class="{{ tone_cls(c.since_last.tone) }}">{{ c.since_last.text }}</span></div>
+    </td></tr></table></div>
+  {% endfor %}
+  </div>
+  {% endfor %}
+  {% else %}
+  <div class="note"><p>No mapped check failed for {{ f.name }} in this scope. {{ f.counts.manual }} control{{ '' if f.counts.manual == 1 else 's' }} {{ 'has' if f.counts.manual == 1 else 'have' }} no automated check and {{ 'needs' if f.counts.manual == 1 else 'need' }} manual evidence.</p></div>
+  {% endif %}
+</section>
+
+<section class="page" id="ev-{{ f.id }}">
+  <div class="kicker">3 · {{ f.short_name }} · evidence</div>
+  <h1>What was checked for each control, and when</h1>
+  <p class="intro">One row per control that has automated checks. Every check is listed once, with its result and the date of the data it used, in the register that follows the table. {{ f.evidence.manual|length }} control{{ '' if f.evidence.manual|length == 1 else 's' }} with no automated check {{ 'is' if f.evidence.manual|length == 1 else 'are' }} not tested: {{ f.evidence.manual|join(', ') if f.evidence.manual else 'none' }}.</p>
+  {% if f.evidence.controls %}
+  <table class="ev evc"><tr><th style="width:15%">Control</th><th style="width:30%">Title</th><th style="width:16%">Result</th><th>Evidence checked</th></tr>
+  {% for e in f.evidence.controls %}<tr>
+    <td><b>{{ e.id }}</b></td><td>{{ e.title }}</td>
+    <td><span class="{{ tone_cls(e.tone) }}">{{ e.status_word }}</span>{% if e.coverage == 'partial' %}<br><span class="sub">checks cover part of the control</span>{% endif %}</td>
+    <td>{{ e.checks }} check{{ '' if e.checks == 1 else 's' }}{% if e.tally.fail %}, <span class="tone-bad">{{ e.tally.fail }} failed</span>{% endif %}{% if e.tally.no_data %}, {{ e.tally.no_data }} without data{% endif %}<br>
+      <span class="sub">{{ e.titles|join('; ') }}{% if e.more %}; and {{ e.more }} more{% endif %}.</span><br>
+      <span class="sub">{% for s in e.sources %}{{ s.name }}, as of {{ s.as_of }}{{ '; ' if not loop.last }}{% endfor %}</span></td></tr>{% endfor %}
+  </table>
+  {% endif %}
+  {% if f.evidence.register %}
+  <div class="block"><div class="cap">Check register for {{ f.short_name }}</div>
+  <table class="ev evc"><tr><th style="width:36%">Check</th><th style="width:13%">Result</th><th style="width:17%">Counted</th><th style="width:22%">Source</th><th>As of</th></tr>
+  {% for c in f.evidence.register %}<tr><td>{{ c.title }}<br><span class="sub mono">{{ c.id }} · used by {{ c.used_by }} control{{ '' if c.used_by == 1 else 's' }}</span></td>
+    <td><span class="{{ 'tone-bad' if c.status == 'fail' else ('tone-good' if c.status == 'pass' else '') }}">{{ c.result }}</span></td><td>{{ c.count }}</td><td>{{ c.source }}</td><td>{{ c.as_of }}</td></tr>{% endfor %}
+  </table></div>
+  {% endif %}
+</section>
+{% endfor %}
+
+{# ------------------------------------------------------------------ accepted risks #}
+{% set ex = r.exceptions %}
+<section class="page" id="sec-exceptions">
+  <div class="kicker">4 · Accepted risks and exceptions</div>
+  <h1>{% if ex['items'] %}{{ ex['items']|length }} accepted risk{{ '' if ex['items']|length == 1 else 's' }} or exception{{ '' if ex['items']|length == 1 else 's' }}{% if ex.expired %}, {{ ex.expired }} expired{% endif %}{% else %}No accepted risks or exceptions{% endif %}</h1>
+  <p class="intro">{{ ex.note }}</p>
+  {% if ex['items'] %}
+  <table class="ev"><tr><th style="width:27%">What</th><th style="width:15%">Where</th><th style="width:25%">Reason given</th><th style="width:13%">Set by</th><th style="width:10%">Ends</th><th>State</th></tr>
+  {% for e in ex['items'] %}<tr><td><b>{{ e.title }}</b><br><span class="sub">{{ e.what }}, set {{ e.set_on }}</span></td><td>{{ e.scope }}</td><td>{{ e.reason }}</td><td>{{ e.by }}</td><td>{{ e.until }}</td>
+    <td><span class="{{ tone_cls(e.tone) }}">{{ e.state }}</span></td></tr>{% endfor %}
+  </table>
+  {% if ex.expired %}<div class="note"><p>Expired acceptances have ended: the finding is open again and counts against the controls above.</p></div>{% endif %}
+  {% else %}
+  <div class="note"><p>Nothing has been accepted or rated differently, and nothing expired in the last 90 days.</p></div>
+  {% endif %}
+</section>
+
+{# ------------------------------------------------------------------ fix plan #}
+{% set plan = r.plan %}
+<section class="page" id="sec-plan">
+  <div class="kicker">5 · Fix plan</div>
+  <h1>{{ plan.steps|length }} fix{{ '' if plan.steps|length == 1 else 'es' }}, in order of urgency</h1>
+  <p class="intro">One step per failed check, because the same check often fails several controls, in one or more frameworks. Ordered by fix-by date: overdue first, then by how many controls the fix closes.</p>
+  {% set ns = namespace(band=none) %}
+  {% for s in plan.steps %}
+    {% if s.band != ns.band %}
+      {% if ns.band is not none %}</table>{% endif %}
+      {% set ns.band = s.band %}
+      {% set band = (plan.bands|selectattr('band', 'equalto', s.band)|list)[0] %}
+      <div class="band" style="{{ 'background:#fde8e8;color:#a61b1b' if s.band == 0 else ('background:#fff1e0;color:#9a4a07' if s.band == 1 else 'background:#e8eefc;color:#1f3b8a') }}"><table><tr><td>{{ band.label|upper }}</td><td class="r">{{ band.count }} step{{ '' if band.count == 1 else 's' }}</td></tr></table></div>
+      <table class="plan">
+    {% endif %}
+    <tr><td style="width:6mm"><span class="box13"></span></td>
+      <td><b>{{ s.text }}</b><br><span class="sub">{{ s.systems }}{% if s.names %}: {{ s.names|join(', ') }}{% if s.more %} and {{ s.more }} more{% endif %}{% endif %}.
+        Closes {{ s.controls_count }} control{{ '' if s.controls_count == 1 else 's' }}: {{ s.controls|join(', ') }}{% if s.controls_more %} and {{ s.controls_more }} more{% endif %}.</span></td>
+      <td style="width:28mm">{{ s.owner }}</td>
+      <td style="width:26mm"><span class="{{ tone_cls(s.fix_by.tone) }}">{{ s.fix_by.label }}</span>{% if s.fix_by.state %}<br><span class="sub">{{ s.fix_by.state }}</span>{% endif %}</td></tr>
+  {% endfor %}
+  {% if ns.band is not none %}</table>{% endif %}
+  {% if not plan.steps %}<div class="note"><p>No fix is needed: no control failed in this scope.</p></div>{% endif %}
+</section>
+
+{# ------------------------------------------------------------------ method #}
+{% set md = r.method %}
+<section class="page" id="sec-method">
+  <div class="kicker">6 · Method, sources and limits</div>
+  <h1>How this report was made</h1>
+  <div class="block" style="margin-top:3mm"><h2>How results are worked out</h2><p class="p9">{{ md.how }}</p></div>
+  <div class="block"><h2>Words used in this report</h2>
+    <table class="def">{% for d in md.definitions %}<tr><td style="width:44mm"><b>{{ d.term }}</b></td><td>{{ d.text }}</td></tr>{% endfor %}</table></div>
+  <div class="block"><h2>Sources and freshness</h2>
+    <table class="def"><tr><td style="width:52mm;color:#5b6678">Source</td><td style="color:#5b6678">What it gives</td><td style="width:36mm;color:#5b6678">As of</td></tr>
+    {% for s in md.sources %}<tr><td>{{ s.name }}</td><td>{{ s.gives }}</td><td>{{ s.as_of }}</td></tr>{% endfor %}</table></div>
+  <div class="block"><h2>Frameworks and mapping</h2>
+    <table class="def">{% for fw in md.frameworks %}<tr><td style="width:52mm"><b>{{ fw.name }}</b><br><span class="sub">version {{ fw.version }}, mapping {{ fw.mapping_version }}</span></td><td>{{ fw.notice }}</td></tr>{% endfor %}</table></div>
+  <div class="note"><h2>Limits</h2><p>{{ md.limits }}</p></div>
+</section>
+{% endblock %}

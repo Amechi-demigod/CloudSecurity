@@ -21,6 +21,7 @@ email the PDF on a schedule.
 - [Scope filters](#scope-filters)
 - [Trend](#trend)
 - [Exports](#exports)
+- [PDF report](#pdf-report)
 - [Scheduled reports](#scheduled-reports)
 - [Security model](#security-model)
 - [API reference](#api-reference)
@@ -143,15 +144,62 @@ The trend chart shows the score and automated coverage for the last 90 days.
 * **Export CSV**: one row per control and check (control, paraphrased title,
   status, coverage, check, check status, failing / evaluated counts), with the
   disclaimer and scope on the first lines. Spreadsheet formulas are neutralised.
-* **PDF report**: the server-generated PDF (the same one scheduled emails
-  attach): cover with the disclaimer, then per framework the summary and every
-  control with its status and evidence, failing checks with up to 5 failing
-  objects each. Dependency-free writer (`backend/app/compliance/pdf.py`,
-  standard PDF fonts, A4).
-* **Export PDF**: prints the page (or saves it as PDF) like the dashboards.
+* **Download PDF**: the server-generated report (the same one scheduled emails attach), built by the
+  report engine shared with the Executive report. See [PDF report](#pdf-report).
 
 Exports are audited (`compliance_report_exported`). PDF exports are limited to
 10 per user per 10 minutes.
+
+## PDF report
+
+`GET /api/compliance/report.pdf?frameworks=cis,iso27001-2022[&account=|&device_group=][&period=weekly|monthly|quarterly]`
+and the scheduled emails build the PDF with the report engine of the Full executive report
+(`backend/app/reports/`: HTML templates rendered by WeasyPrint, Figtree fonts, the same page header, footer and
+colours; data assembly in `reports/compliance.py`). The old control-table writer is no longer used for it.
+Without WeasyPrint's system libraries (pango) the download answers 503 and a scheduled send records "the PDF
+engine is not available on this server".
+
+Pages, in order:
+
+1. **Cover**: organisation, framework(s), scope (whole organisation, one cloud account or one device group),
+   period, data-as-of time and report ID (`SG-CR-<date>-<org>`).
+2. **Summary by framework**: score now; the score at the last report and the change (see below); passed, passed
+   but needing manual evidence, failed, not tested (no data) and manual-only counts; a score line over time once
+   two daily snapshots exist.
+3. Per framework, **failed controls** grouped by cause: by the Executive report's theme when one of the failed
+   checks belongs to one (storage anyone can read, databases reachable from the internet, too many people can
+   change everything, software past end of support, ...), otherwise by the framework's own control family. Each
+   control shows its ID and short title, why it failed (the failed checks in one sentence each), the affected
+   systems by name, the owner, the fix-by date and what changed since the last report.
+4. Per framework, **evidence**: one row per control with automated checks (result, number of checks, failures, the
+   check titles, source and "as of" date), then a register that lists every check once with its result, count,
+   source and as-of date. Controls with no automated check are listed by ID as not tested.
+5. **Accepted risks and exceptions**: active acceptances (and severity changes) with who set them, the reason and
+   the end date; ones that ended by expiry in the last 90 days are listed and flagged **Expired**.
+6. **Fix plan**: one step per failed check (the same check often fails controls in several frameworks), ordered:
+   overdue, due within 14 days, due later, no date held; then by how many controls the fix closes. Each step names
+   the systems, the owner, the fix-by date and the controls it closes.
+7. **Method, sources and limits**: how results are worked out, the words used, the sources with as-of dates, the
+   frameworks and mapping versions with their notices, and the limits ("automated evidence, not a certification").
+
+Rules the report follows:
+
+* **Score at the last report.** The comparison point is the stored daily compliance snapshot one period earlier
+  (7, 30 or 90 days, `period`; scheduled reports use their own frequency) for the same framework and scope, within
+  2 days. With none, the report says "First report for this framework"; if the control mapping version changed in
+  between it says the scores are not comparable. Snapshots exist for the whole organisation, so a report scoped to
+  one cloud account or device group starts as a first report. Nothing is estimated.
+* **Per control "since last report".** Snapshots hold totals, not controls, so this uses each failing item's own
+  first-seen date against the start of the period ("+3 new", "none new"). It reads "No earlier report to compare
+  with yet" without a comparison snapshot, and "Not tracked for this control yet" for checks whose items carry no
+  first-seen date (device settings, inventory freshness).
+* **Fix-by date.** From the fixed rule in `services/vuln_sla.py` (critical 7 days, high 14, medium 30, low 90; known
+  exploited 14 days), counted from the item's first-seen date; the earliest date among the control's items. A
+  control whose items hold no severity and start date (device settings, directory items) shows "Not dated".
+* **Owner** follows the Executive report: a tag (owner, team, ...), the resource group, the device group or the
+  assigned person; "Unassigned" when none exists. For a control with more than 25 failing items it is taken from the
+  first 25 listed.
+* Counts of zero are never printed as clauses; singular and plural are handled (`1 of 1 resource`, `2 of 14 devices`).
 
 ## Scheduled reports
 
@@ -173,6 +221,7 @@ recipients. Up to 10 schedules per organisation, 20 recipients each.
 * **Send now** (admin) sends immediately without moving the schedule; limited
   to 5 per organisation per hour.
 * A PDF over `COMPLIANCE_REPORT_MAX_BYTES` is not sent (narrow the report).
+* Weekly schedules compare with one week earlier, monthly ones with one month earlier.
 
 ## Security model
 
@@ -198,7 +247,7 @@ Session-authenticated, under `/api/compliance`:
 | GET | `/frameworks/{id}?account=&device_group=` (controls, status, checks, failing objects) | viewer |
 | GET | `/frameworks/{id}/trend?days=90` | viewer |
 | GET | `/frameworks/{id}/export.csv` | viewer |
-| GET | `/report.pdf?frameworks=cis,iso27001-2022` | viewer |
+| GET | `/report.pdf?frameworks=cis,iso27001-2022&period=monthly` (503 without the PDF engine) | viewer |
 | GET | `/schedules` | viewer |
 | GET | `/recipients` (active members) | admin |
 | POST | `/schedules` `{name, frameworks, frequency, day, hour, recipients, enabled, account?, device_group?}` | admin |

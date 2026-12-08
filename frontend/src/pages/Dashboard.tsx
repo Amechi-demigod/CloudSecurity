@@ -9,6 +9,7 @@ import { useModules } from "../lib/modules";
 import { PAGE_INFO } from "../lib/pageInfo";
 import { useApi } from "../lib/useApi";
 import { useUrlState } from "../lib/useUrlState";
+import { overviewApi } from "../overviewApi";
 import EndpointsTab from "./dashboards/Endpoints";
 import ExposureTab from "./dashboards/Exposure";
 import IdentitiesTab from "./dashboards/Identities";
@@ -121,15 +122,16 @@ export default function DashboardPage() {
               Customize
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface-1 px-3 py-1.5 text-[12.5px] text-ink-2 transition hover:bg-surface-2 hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-            title="Print this tab or save it as a PDF"
-          >
-            <Download aria-hidden className="h-3.5 w-3.5" />
-            Export PDF
-          </button>
+          {tab === "overview" && (
+            <a
+              href={overviewApi.pdfUrl(range, account || undefined)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface-1 px-3 py-1.5 text-[12.5px] text-ink-2 transition hover:bg-surface-2 hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              title="Download the Overview as a PDF report: the sections you chose, with owners and what changed"
+            >
+              <Download aria-hidden className="h-3.5 w-3.5" />
+              Download PDF
+            </a>
+          )}
         </div>
       </div>
 

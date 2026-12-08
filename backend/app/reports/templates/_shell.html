@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{% block title %}{% endblock %}</title>
+<style>{{ css }}</style>
+</head>
+<body data-hdr-left="{{ r.brand }} · {{ r.kind_label }} · {{ r.organization }}" data-hdr-right="{{ r.period.label }}" data-ftr-left="Confidential · Generated {{ r.data_as_of }} from {{ r.brand }} data · {{ r.report_id }}">
+{% block body %}{% endblock %}
+</body>
+</html>
