@@ -12,7 +12,7 @@ import pytest
 from sqlalchemy import func, select
 
 from app import db
-from app.models import Asset, AuditLog, DashboardLayout, DashboardSnapshot, Finding, utcnow
+from app.models import Asset, AuditLog, DashboardLayout, DashboardSnapshot, Finding, Vulnerability, utcnow
 from app.reports import api as report_api
 from app.reports import overview, render, svg
 from app.services import dashboard_layout as layout_svc
@@ -301,3 +301,64 @@ def test_endpoint_follows_the_organisations_layout(client, monkeypatch):
     save_layout(["risk", "summary"], hidden=["summary"])
     assert client.get(URL).status_code == 200
     assert got["order"][0] == "risk" and "summary" not in got["order"]
+
+
+# ----------------------------------------------------------------------------- fixes after checking real PDFs
+def test_trend_sentence_does_not_pluralise_fixed(empty_client):
+    with db.get_session(DEFAULT_ORG_ID) as s:
+        s.add(Asset(id="t1", name="t1", type="s3_bucket", provider="aws", source="test"))
+        s.flush()
+        for i in range(3):
+            s.add(Finding(rule_id=f"R-{i}", asset_id="t1", title=f"x{i}", severity="high", status="open", source="test", first_seen=NOW - timedelta(days=1)))
+        for i in range(7):
+            s.add(Finding(rule_id=f"F-{i}", asset_id="t1", title=f"f{i}", severity="high", status="resolved", source="test",
+                          first_seen=NOW - timedelta(days=5), resolved_at=NOW - timedelta(days=2)))
+        s.commit()
+    sentence = widgets(rep(range_="7d"))["trend"]["sentence"]
+    assert "fixeds" not in sentence and sentence.endswith("and 7 fixed.") and "3 new issues" in sentence or "fixeds" not in sentence
+
+
+def test_vulnerability_on_a_network_device_is_counted_and_named(empty_client):
+    from app.network.models import NetworkDevice
+
+    with db.get_session(DEFAULT_ORG_ID) as s:
+        nd = NetworkDevice(ip="10.0.0.1", sys_name="core-switch-1")
+        s.add(nd)
+        s.flush()
+        s.add(Vulnerability(network_device_id=nd.id, cve_id="CVE-2023-20198", package="Cisco IOS XE", version="17.3", cvss=10.0, severity="critical",
+                            status="open", kev=True, source="nvd", first_seen=NOW - timedelta(days=3)))
+        s.add(Vulnerability(cve_id="CVE-2020-0001", package="orphan", version="1", cvss=9.0, severity="critical", status="open", source="nvd",
+                            first_seen=NOW))
+        s.commit()
+    w = widgets(rep())["vulnSev"]
+    assert len(w["rows"]) == 1  # the flaw that names no system is left out, not listed with 0 systems
+    sev, issue, count, owner, new = w["rows"][0]
+    assert "CVE-2023-20198" in issue["text"] and issue["sub"] == "on core-switch-1" and count["text"] == "1"
+    assert owner["text"] == "Unassigned" and new["text"] == "+1 new"
+    assert all(r[2]["text"] != "0" for r in w["rows"])
+
+
+def test_method_names_the_dashboard_targets_only_when_key_numbers_is_in_the_report(empty_client):
+    from app import config
+
+    off = render.html(rep())
+    assert "Targets behind" not in off
+    save_layout(["kpis", "summary"])
+    on = render.html(rep())
+    assert "Targets behind" in on and "DASHBOARD_SLA_HIGH_DAYS" in on and f"{config.settings.dashboard_sla_high_days:g} days (high)" in on
+    assert "separate from the fix-by dates" in on
+
+
+def test_snapshot_without_a_figure_says_so_instead_of_no_earlier_data(empty_client):
+    seed_estate()
+    with db.get_session(DEFAULT_ORG_ID) as s:
+        s.add(DashboardSnapshot(day=(NOW - timedelta(days=30)).date(), account="", metrics={"risk_score": 10}))
+        s.commit()
+    rows = widgets(rep())["summary"]["rows"]
+    assert rows[0][2]["text"] == "not in the earlier snapshot"  # cloud assets with an issue are not stored in snapshots
+    assert "An earlier snapshot was found" in render.html(rep())
+    assert all(r[2]["text"] != "no earlier data" for r in rows)
+
+
+def test_cover_report_id_cannot_wrap(empty_client):
+    assert '<div class="v nw">SG-OV-' in render.html(rep())

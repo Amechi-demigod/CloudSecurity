@@ -34,7 +34,7 @@ KIND_LABEL = "Compliance report"
 SNAPSHOT_TOLERANCE_DAYS = 2  # same tolerance as the dashboard snapshots
 NAMES_SHOWN = 6  # affected systems named per control; the rest is "and N more"
 CHECKS_SHOWN = 3  # failed checks explained per control
-EVIDENCE_TITLES = 3  # check titles named in a control's evidence row
+EVIDENCE_TITLES = 2  # check titles named in a control's evidence row
 MAX_PLAN_STEPS = 60
 EXCEPTION_DAYS = 90  # expired acceptances are listed for this long after they ended
 THEME_ORDER = ("takeover", "exploited", "storage", "databases", "iam", "eol", "laptops", "tls", "email", "tools")
@@ -52,7 +52,7 @@ _THEME_OF_CHECK: dict[str, str] = {
 _UNIT = {"cloud": ("resource", "resources"), "endpoint": ("device", "devices"), "vuln": ("system", "systems"),
          "directory": ("item", "items"), "inventory": ("source", "sources")}
 _RESULT_WORD = {"pass": "Pass", "fail": "Failed", "no_data": "No data", "out_of_scope": "Not in this report's scope"}
-STATUS_WORD = {"pass": "Passed", "partial": "Passed, needs manual evidence", "fail": "Failed",
+STATUS_WORD = {"pass": "Passed automatically", "partial": "Passed, also needs a document from you", "fail": "Failed",
                "no_data": "Not tested (no data)", "manual": "Manual evidence only"}
 STATUS_TONE = {"pass": "good", "partial": "good", "fail": "bad", "no_data": None, "manual": None}
 
@@ -97,6 +97,10 @@ def why_failed(ch: dict[str, Any]) -> str:
     if kind == "inventory":
         return f"Check \"{title}\" failed: {ch['detail']}." if ch["detail"] else f"Check \"{title}\" failed."
     one, many = _UNIT[kind]
+    if kind == "cloud":  # the title names the problem itself: say it was found, not that the check failed
+        if total and total >= n > 0:
+            return f"Found: \"{title}\" on {n:,} of {total:,} {one if total == 1 else many}."
+        return f"Found: \"{title}\" on {plural(n, one, many)}."
     if kind == "vuln":
         return f"Check \"{title}\" failed: {plural(n, 'open vulnerability', 'open vulnerabilities')} found."
     if total and total >= n > 0:
@@ -188,7 +192,7 @@ def _failed_control(ctx: Ctx, fw: catalog.Framework, group_title: str, c: dict[s
         "framework": fw.short_name, "id": c["id"], "title": clip(c["title"], 120), "family": group_title, "theme": theme_key,
         "why": why, "severity": severity,
         "systems": {"count": n, "unit": one if n == 1 else many, "names": shown, "more": max(0, n - len(shown))},
-        "owner": owner, "owner_note": None if all_listed or owner["name"] == UNASSIGNED else "from the first items listed",
+        "owner": owner, "owner_note": None if all_listed or owner["name"] == UNASSIGNED else "top items",
         "fix_by": _fix_by(items, now), "since_last": _movement(failing, items, ctx.start, has_baseline, all_listed),
         "check_ids": [ch["id"] for ch in failing],
     }
@@ -239,42 +243,44 @@ def _spark(db: Session, fw: catalog.Framework, scope: checks.Scope) -> dict[str,
     return {"line": line, "w": int(w), "h": int(h), "from": pts[0]["day"], "to": pts[-1]["day"], "n": len(pts)}
 
 
-def _check_row(ch: dict[str, Any], src: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    s = src[_source_key(ch["id"])]
+def _result_text(ch: dict[str, Any]) -> str:
+    """The result of one check in words that read right: cloud rule titles name the problem ("S3 bucket is publicly accessible"),
+    so for them Pass / Fail would read backwards; every other check title is already a positive statement."""
+    n, total, cond = int(ch["failing"] or 0), ch["total"], ch["kind"] == "cloud"
+    if ch["status"] == "pass":
+        word = "Not found" if cond else "Pass"
+        return f"{word} ({total:,} checked)" if total else word
     if ch["status"] == "fail":
-        count = f"{int(ch['failing']):,} failing" + (f" of {ch['total']:,}" if ch["total"] and ch["total"] >= ch["failing"] and ch["kind"] in ("cloud", "endpoint") else "")
-    elif ch["status"] == "pass":
-        count = f"{ch['total']:,} checked" if ch["total"] else "passed"
-    else:
-        count = ch["detail"] or ""
-    return {"id": ch["id"], "title": clip(ch["title"], 100), "result": _RESULT_WORD[ch["status"]], "status": ch["status"], "count": count,
-            "source": s["name"], "as_of": _when(s["as_of"])}
+        of = f" of {total:,}" if total and total >= n and ch["kind"] in ("cloud", "endpoint") else ""
+        return f"Found on {n:,}{of}" if cond else f"Failed ({n:,}{of})" if ch["kind"] != "inventory" else "Failed"
+    if ch["status"] == "no_data":
+        return "No data" + (f": {ch['detail']}" if ch["detail"] else "")
+    return "Not in this report's scope"
 
 
-def _evidence(p: dict[str, Any], src: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    rows, manual, register = [], [], {}
+def _evidence(p: dict[str, Any], src: dict[str, dict[str, Any]], register: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """Compact evidence of one framework: a row per control with a result, a one-line list of controls with no data, the manual
+    ones by ID. Checks are added to `register`, which the report prints once for all frameworks."""
+    rows, untested, manual = [], [], []
     for g in p["groups"]:
         for c in g["controls"]:
             if not c["checks"]:
                 manual.append(c["id"])
                 continue
-            cr = [_check_row(ch, src) for ch in c["checks"]]
-            for r in cr:
-                reg = register.setdefault(r["id"], {**r, "used_by": 0})
+            for ch in c["checks"]:
+                reg = register.setdefault(ch["id"], {"id": ch["id"], "title": clip(ch["title"], 100), "result": _result_text(ch), "status": ch["status"],
+                                                     "source": src[_source_key(ch["id"])]["name"], "used_by": 0})
                 reg["used_by"] += 1
-            tally = Counter(r["status"] for r in cr)
-            titles = [r["title"] for r in cr[:EVIDENCE_TITLES]]
-            more = len(cr) - len(titles)
-            seen: dict[str, str] = {}
-            for r in cr:
-                seen.setdefault(r["source"], r["as_of"])
-            rows.append({"id": c["id"], "title": clip(c["title"], 110), "status": c["status"], "status_word": STATUS_WORD[c["status"]],
-                         "tone": STATUS_TONE[c["status"]], "coverage": c["coverage"],
-                         "tally": {"pass": tally["pass"], "fail": tally["fail"], "no_data": tally["no_data"] + tally["out_of_scope"]},
-                         "checks": len(cr), "titles": titles, "more": more,
-                         "sources": [{"name": k, "as_of": v} for k, v in seen.items()], "note": clip(c["note"], 160)})
-    reg_rows = sorted(register.values(), key=lambda r: ({"fail": 0, "pass": 1, "no_data": 2, "out_of_scope": 3}.get(r["status"], 9), r["title"]))
-    return {"controls": rows, "manual": manual, "register": reg_rows}
+            if c["status"] == "no_data":
+                untested.append({"id": c["id"], "title": clip(c["title"], 90)})
+                continue
+            tally = Counter(ch["status"] for ch in c["checks"])
+            titles = [clip(ch["title"], 60) for ch in c["checks"][:EVIDENCE_TITLES]]
+            rows.append({"id": c["id"], "title": clip(c["title"], 80), "status": c["status"], "status_word": STATUS_WORD[c["status"]],
+                         "tone": STATUS_TONE[c["status"]], "coverage": c["coverage"], "checks": len(c["checks"]),
+                         "tally": {"fail": tally["fail"], "no_data": tally["no_data"] + tally["out_of_scope"]},
+                         "titles": titles, "more": len(c["checks"]) - len(titles)})
+    return {"controls": rows, "untested": untested, "manual": manual}
 
 
 # ----------------------------------------------------------------------------- exceptions
@@ -327,7 +333,7 @@ def _plan(state: dict[str, dict[str, Any]], now: datetime) -> dict[str, Any]:
         controls = sorted(st["controls"])
         steps.append({"check_id": cid, "text": f"Fix: {clip(st['title'], 100)}", "systems": f"{n:,} {one if n == 1 else many}",
                       "names": names[:3], "more": max(0, n - 3), "owner": st["owner"], "fix_by": fb, "band": _bucket(fb, now),
-                      "controls": [f"{fw} {ctl}" for fw, ctl in controls[:6]], "controls_more": max(0, len(controls) - 6),
+                      "controls": [ctl if ctl.startswith(fw) else f"{fw} {ctl}" for fw, ctl in controls[:6]], "controls_more": max(0, len(controls) - 6),
                       "controls_count": len(controls)})
     steps.sort(key=lambda s: (s["band"], -(s["fix_by"]["overdue_days"] or 0), s["fix_by"]["date"] or "9999", -s["controls_count"], s["text"]))
     steps = steps[:MAX_PLAN_STEPS]
@@ -337,12 +343,12 @@ def _plan(state: dict[str, dict[str, Any]], now: datetime) -> dict[str, Any]:
 
 # ----------------------------------------------------------------------------- method
 DEFINITIONS = (
-    ("Passed", "Every automated check mapped to the control passes and the mapping covers the whole control."),
-    ("Passed, needs manual evidence", "Nothing fails, but the automated checks cover only part of the control or some checks have no data. The rest needs evidence from people."),
+    ("Passed automatically", "Every automated check mapped to the control passes and the mapping covers the whole control. Only some CIS controls are covered that fully; for the other frameworks the checks cover part of a control, so none counts here."),
+    ("Passed, also needs a document from you", "Nothing fails, but the automated checks cover only part of the control, or some checks have no data. The rest needs a policy, record or other evidence from people. It counts as passed in the score."),
     ("Failed", "At least one mapped check fails in the scope of this report."),
     ("Not tested (no data)", "Checks are mapped, but nothing in scope could be evaluated, for example AWS rules in an organisation without an AWS account."),
     ("Manual evidence only", "No automated check is mapped to this control. Sentrigis does not assess it."),
-    ("Score", "Controls without failing evidence (passed, plus passed with manual evidence needed) divided by the controls assessed automatically. Not an audit result."),
+    ("Score", "Controls without failing evidence (passed automatically, plus passed but also needing a document) divided by the controls assessed automatically. Not an audit result."),
     ("Fix-by date", "Set by the rule below from the date Sentrigis first saw the problem and its severity: critical {critical} days, high {high}, medium {medium}, low {low}; known exploited flaws {kev} days or the date CISA states."),
     ("Owner", "From resource tags (owner, team), resource groups, device groups, or the person an IT asset is assigned to. \"Unassigned\" means none was found."),
 )
@@ -357,7 +363,6 @@ def _method(fws: list[catalog.Framework], src: dict[str, dict[str, Any]], used: 
                 "on the cover, and works out each control's status from them, the same way every time, without AI and without anyone editing the "
                 "results. Control titles are short paraphrases written for Sentrigis, not the publisher's text."),
         "definitions": defs,
-        "sources": [{"name": s["name"], "gives": s["gives"], "as_of": _when(s["as_of"])} for k, s in src.items() if k in used],
         "frameworks": [{"name": fw.name, "version": fw.version, "mapping_version": fw.mapping_version, "publisher": fw.publisher, "notice": fw.notice}
                        for fw in fws],
         "limits": ("This report is automated evidence to support an assessment. It is not a certification, an audit opinion or a statement that "
@@ -415,6 +420,7 @@ def build(db: Session, framework_ids: list[str], scope: checks.Scope | None = No
     plan_state: dict[str, dict[str, Any]] = {}
     out_fw: list[dict[str, Any]] = []
     used: set[str] = set()
+    register: dict[str, dict[str, Any]] = {}
     for fw, p in zip(fws, postures, strict=True):
         summary = p["summary"]
         trend = _trend(db, fw, scope, summary, now.date(), days, compare)
@@ -443,7 +449,7 @@ def build(db: Session, framework_ids: list[str], scope: checks.Scope | None = No
             "publisher": fw.publisher, "summary": summary, "trend": trend, "spark": _spark(db, fw, scope),
             "counts": {"pass": summary["pass"], "partial": summary["partial"], "fail": summary["fail"], "no_data": summary["no_data"],
                        "manual": summary["manual"], "total": summary["total"]},
-            "failed": failed, "failed_groups": _group_failed(failed), "evidence": _evidence(p, src),
+            "failed": failed, "failed_groups": _group_failed(failed), "evidence": _evidence(p, src, register),
         })
     for st in plan_state.values():
         st["owner"] = base.owner_summary(st["owners"])["name"]
@@ -463,6 +469,8 @@ def build(db: Session, framework_ids: list[str], scope: checks.Scope | None = No
         "report_id": f"SG-CR-{now:%Y-%m-%d}-{(org.id if org else 'org')[:4].upper()}",
         "data_as_of": f"{now.day} {now:%b %Y, %H:%M} UTC", "prepared_for": "Management, the security team and auditors",
         "totals": {"failed": sum(len(f["failed"]) for f in out_fw), "overdue": sum(1 for f in out_fw for c in f["failed"] if c["fix_by"]["overdue_days"])},
+        "register": sorted(register.values(), key=lambda r: ({"fail": 0, "pass": 1, "no_data": 2}.get(r["status"], 3), r["title"])),
+        "sources": [{"name": v["name"], "gives": v["gives"], "as_of": _when(v["as_of"])} for k, v in src.items() if k in used],
         "exceptions": _exceptions(db, now), "plan": plan, "method": _method(fws, src, used, service.DISCLAIMER),
     }
 

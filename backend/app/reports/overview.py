@@ -30,6 +30,7 @@ from ..models import (
     Organization,
     Vulnerability,
 )
+from ..network.models import NetworkDevice
 from ..services import dashboard_layout as layout_svc
 from ..services import dashboards
 from ..services import devices as device_svc
@@ -64,10 +65,11 @@ def names_text(names: list[str], total: int | None = None) -> str:
     return ", ".join(shown) + (f" and {more} more" if more > 0 else "")
 
 
-def change_cell(delta: float | int | None, *, up_is_bad: bool = True, unit: str = "") -> dict:
-    """A 'since last period' cell from a dashboard delta. None means no earlier snapshot exists: said, never guessed."""
+def change_cell(delta: float | int | None, *, up_is_bad: bool = True, unit: str = "", snap: bool = False) -> dict:
+    """A 'since last period' cell from a dashboard delta. None is said, never guessed: either no earlier snapshot exists, or the
+    one found does not hold this figure (`snap`)."""
     if delta is None:
-        return cell("no earlier data", tone=None)
+        return cell("not in the earlier snapshot" if snap else "no earlier data", tone=None)
     if delta == 0:
         return cell("unchanged")
     sign = "+" if delta > 0 else "-"
@@ -119,24 +121,45 @@ class Data:
         self.ctx = Ctx(db, w.now, on, w.start, dashboards.baseline(db, w))
         self._devices: dict[str, Device] = {}
 
+    def chg(self, delta: float | int | None, **kw: Any) -> dict:
+        return change_cell(delta, snap=self.ctx.baseline is not None, **kw)
+
+    def base_value(self, *keys: str) -> float | None:
+        """A figure from the comparison snapshot (the sum of keys is not taken: all must be numbers), or None."""
+        b = self.ctx.baseline or {}
+        vals = [b.get(k) for k in keys]
+        return vals[0] if len(vals) == 1 and isinstance(vals[0], int | float) else None
+
     # --- owners
     def owner_of_vuln(self, v: Vulnerability) -> Item:
         if v.asset_id and v.asset_id in self.ctx.assets:
             return Item(self.ctx.owner_of_asset(self.ctx.assets[v.asset_id]), v.first_seen)
         if v.device_id:
             return Item(self.ctx.owner_of_device(self.device(v.device_id)), v.first_seen)
-        return Item(None, v.first_seen)
+        return Item(None, v.first_seen)  # a network device has no owner data
 
     def device(self, device_id: str) -> Device | None:
         if device_id not in self._devices:
             self._devices[device_id] = self.db.get(Device, device_id)
         return self._devices[device_id]
 
+    @staticmethod
+    def vuln_key(v: Vulnerability) -> str | None:
+        """The system a flaw sits on (cloud asset, computer or network device): one key per system, None when it names none."""
+        return v.asset_id or v.device_id or v.network_device_id
+
     def vuln_where(self, v: Vulnerability) -> str:
         if v.asset_id and v.asset_id in self.ctx.assets:
             return self.ctx.assets[v.asset_id].name
         dev = self.device(v.device_id) if v.device_id else None
-        return dev.hostname if dev else "a system"
+        if dev:
+            return dev.hostname
+        if v.network_device_id:
+            nd = self.db.get(NetworkDevice, v.network_device_id)
+            if nd:
+                return nd.sys_name or nd.hostname or nd.ip
+            return "a network device"
+        return "a system"
 
     def issue_counts(self) -> dict[str, int]:
         """Open issues by severity across the modules the organisation has (the page's Summary donut)."""
@@ -182,26 +205,28 @@ def summary_widget(x: Data) -> Widget:
         if a["with_issues"]:
             parts.append(f"{a['with_issues']:,} of {plural(a['total'], 'cloud asset')} {'has' if a['with_issues'] == 1 else 'have'} at least one open issue")
         numbers.append(tile(a["total"], "cloud assets"))
-        rows.append([cell("Cloud assets with an open issue"), cell(f"{a['with_issues']:,} of {a['total']:,}"), change_cell(None)])
+        rows.append([cell("Cloud assets with an open issue"), cell(f"{a['with_issues']:,} of {a['total']:,}"), x.chg(None)])
     if x.has[modules.ENDPOINTS]:
         e = x.d["endpoints"]
         need = max(e["managed"] - e["healthy"], 0)
         if need:
             parts.append(f"{need:,} of {plural(e['managed'], 'computer and server', 'computers and servers')} need{'s' if need == 1 else ''} attention")
-        rows.append([cell("Computers and servers that need attention"), cell(f"{need:,} of {e['managed']:,}"), change_cell(None)])
+        bm, bh = (x.ctx.baseline or {}).get("devices_managed"), (x.ctx.baseline or {}).get("devices_healthy")
+        d_need = need - max(bm - bh, 0) if isinstance(bm, int | float) and isinstance(bh, int | float) else None
+        rows.append([cell("Computers and servers that need attention"), cell(f"{need:,} of {e['managed']:,}"), x.chg(d_need)])
     elif x.ext:
         hosts = _active_hosts(x.db)
         bad = sum(1 for h in hosts if h["findings"])
         if bad:
             parts.append(f"{bad:,} of {plural(len(hosts), 'internet-facing system')} {'has' if bad == 1 else 'have'} open issues")
-        rows.append([cell("Internet-facing systems with an open issue"), cell(f"{bad:,} of {len(hosts):,}"), change_cell(None)])
+        rows.append([cell("Internet-facing systems with an open issue"), cell(f"{bad:,} of {len(hosts):,}"), x.chg(None)])
     sentence = ". ".join(parts) + "."
     if delta is not None and delta != 0:
         sentence += f" Open cloud issues {'rose' if delta > 0 else 'fell'} by {abs(delta):g} since the start of the period."
     return _w("summary", "Summary", numbers=numbers, sentence=sentence,
               chart=svg.stacked_bar(_sev_parts(counts), label="Open issues by severity") if total else None, legend=_legend(counts),
               columns=["Measure", "Now", "Since last period"], widths=["56%", "22%", "22%"], rows=rows,
-              note="Change is shown only where the daily snapshots hold an earlier value.")
+              note="Change is shown only where the earlier daily snapshot holds the figure.")
 
 
 def _active_hosts(db: Session) -> list[dict]:
@@ -246,14 +271,20 @@ def cloud_widget(x: Data) -> Widget:
 def vuln_widget(x: Data) -> Widget:
     v = x.vulns
     counts = {r["severity"]: r["vulns"] for r in v["by_severity"]}
-    cves = sorted(v["top_cves"], key=lambda c: (SEV_RANK.get(c["severity"], 9), not c["kev"], -c["assets"]))[:TOP_N]
+    cves = sorted(v["top_cves"], key=lambda c: (SEV_RANK.get(c["severity"], 9), not c["kev"], -c["assets"]))
     top = []
     for c in cves:
         rows = list(x.db.scalars(select(Vulnerability).where(Vulnerability.status == "open", Vulnerability.cve_id == c["cve_id"])))
-        names = sorted({x.vuln_where(r) for r in rows})
+        on = [r for r in rows if x.vuln_key(r)]  # the systems are counted from the rows themselves, so count and names agree
+        if not on:  # a flaw that names no system is left out rather than listed with 0 systems
+            continue
+        names = sorted({x.vuln_where(r) for r in on})
+        n = len({x.vuln_key(r) for r in on})
         top.append({"severity": c["severity"], "title": f"{clip(c['package'], 40)} ({c['cve_id']})" + (", being exploited" if c["kev"] else ""),
-                    "count": c["assets"], "where": f"on {names_text(names, c['assets'])}" if names else None,
-                    "owners": [x.owner_of_vuln(r) for r in rows], "new": sum(1 for r in rows if r.first_seen >= x.w.start)})
+                    "count": n, "where": f"on {names_text(names, n)}", "owners": [x.owner_of_vuln(r) for r in on],
+                    "new": sum(1 for r in on if r.first_seen >= x.w.start)})
+        if len(top) == TOP_N:
+            break
     return _sev_widget("vulnSev", "Vulnerabilities by severity", counts, ("vulnerability", "vulnerabilities"), top, "Systems", "No open vulnerabilities.")
 
 
@@ -293,12 +324,12 @@ def attention_widget(x: Data) -> Widget:
         paths = d["kpis"]["attack_paths"]
         if paths["value"]:
             items.append({"sev": "high", "text": f"{plural(paths['value'], 'route')} an attacker could take into your systems", "sub": "Confirmed attack paths",
-                          "owner": cell("not set"), "change": change_cell(paths["delta"])})
+                          "owner": cell("not set"), "change": x.chg(paths["delta"])})
     if x.vulns and (x.vulns["kpis"]["kev"]["value"] or 0) > 0:
         n = x.vulns["kpis"]["kev"]["value"]
         rows = list(x.db.scalars(select(Vulnerability).where(Vulnerability.status == "open", Vulnerability.kev.is_(True))))
         items.append({"sev": "critical", "text": f"{plural(n, 'vulnerability', 'vulnerabilities')} being used by attackers now", "sub": "Update the affected software first",
-                      "owner": owner_cell([x.owner_of_vuln(r) for r in rows]), "change": change_cell(x.vulns["kpis"]["kev"]["delta"])})
+                      "owner": owner_cell([x.owner_of_vuln(r) for r in rows]), "change": x.chg(x.vulns["kpis"]["kev"]["delta"])})
     if x.has[modules.ENDPOINTS]:
         e = d["endpoints"]
         need = e["managed"] - e["healthy"]
@@ -311,7 +342,7 @@ def attention_widget(x: Data) -> Widget:
         if d["kpis"]["runtime_threats"]["value"]:
             r = d["kpis"]["runtime_threats"]
             items.append({"sev": "high", "text": f"{plural(r['value'], 'active threat')} detected on your computers", "sub": "Being looked at now",
-                          "owner": cell("not set"), "change": change_cell(r["delta"])})
+                          "owner": cell("not set"), "change": x.chg(r["delta"])})
         if e["outdated"] > 0:
             items.append({"sev": "low", "text": f"{plural(e['outdated'], 'device')} running an out-of-date agent", "sub": "Update the Sentrigis agent",
                           "owner": cell("not set"), "change": cell("not tracked")})
@@ -337,7 +368,7 @@ def trend_widget(x: Data) -> Widget:
             else "As many cloud issues were fixed as found")
     cats = [p["start"][5:] for p in pts]
     return _w("trend", "New vs fixed", numbers=[tile(new, "new", "bad" if new > fixed else None), tile(fixed, "fixed", "good" if fixed >= new else None)],
-              sentence=f"{lead} over the last {plural(len(pts), unit)}: " + join_and([phrase(new, "new issue"), phrase(fixed, "fixed")]) + ".",
+              sentence=f"{lead} over the last {plural(len(pts), unit)}: " + join_and([phrase(new, "new issue"), f"{fixed:,} fixed" if fixed else ""]) + ".",
               chart=svg.columns([("New", [p["new"] for p in pts], svg.NEUTRAL), ("Fixed", [p["resolved"] for p in pts], svg.ACCENT)], cats, height=125,
                                 label=f"New and fixed cloud issues, last {len(pts)} {unit}s"),
               legend=[{"label": "New", "count": new, "color": svg.NEUTRAL}, {"label": "Fixed", "count": fixed, "color": svg.ACCENT}],
@@ -355,7 +386,7 @@ def compliance_widget(x: Data) -> Widget:
               chart=svg.hbars([(c["framework"], round(c["score"])) for c in fw], label="Score per framework, percent"),
               columns=["Framework", "Score", "Controls passing", "Since last period"], widths=["34%", "14%", "30%", "22%"],
               rows=[[cell(c["framework"], bold=True), cell(f"{c['score']:g}%"), cell(f"{c['passing']} of {c['controls']}"),
-                     change_cell(c["delta"], up_is_bad=False, unit=" points")] for c in fw],
+                     x.chg(c["delta"], up_is_bad=False, unit=" points")] for c in fw],
               note="These are the cloud-rule scores the Overview shows. The compliance report (Compliance page) gives the per-control detail.")
 
 
@@ -363,16 +394,16 @@ def kpis_widget(x: Data) -> Widget:
     k = x.d["kpis"]
     rows = []
     if x.has[modules.CLOUD]:
-        rows += [[cell("Open cloud issues"), cell(f"{k['open_issues']['value']:,}"), change_cell(k["open_issues"]["delta"])],
-                 [cell("Critical and high"), cell(f"{k['critical_high']['value']:,}"), change_cell(k["critical_high"]["delta"])]]
+        rows += [[cell("Open cloud issues"), cell(f"{k['open_issues']['value']:,}"), x.chg(k["open_issues"]["delta"])],
+                 [cell("Critical and high"), cell(f"{k['critical_high']['value']:,}"), x.chg(k["critical_high"]["delta"])]]
     m = k["mttr"]
     rows.append([cell("Average days to fix a cloud issue", f"{m['resolved']:,} fixed in the period" if m["resolved"] else "none fixed in the period"),
-                 cell("none fixed" if m["value"] is None else f"{m['value']:g} days"), change_cell(m["delta"], unit=" days")])
+                 cell("none fixed" if m["value"] is None else f"{m['value']:g} days"), (x.chg(m["delta"], unit=" days") if m["delta"] is not None else cell("not comparable"))])
     if x.has[modules.CLOUD]:
-        rows += [[cell("Internet-exposed assets"), cell(f"{k['exposed_assets']['value']:,}"), change_cell(k["exposed_assets"]["delta"])],
-                 [cell("Confirmed attack paths"), cell(f"{k['attack_paths']['value']:,}"), change_cell(k["attack_paths"]["delta"])]]
+        rows += [[cell("Internet-exposed assets"), cell(f"{k['exposed_assets']['value']:,}"), x.chg(k["exposed_assets"]["delta"])],
+                 [cell("Confirmed attack paths"), cell(f"{k['attack_paths']['value']:,}"), x.chg(k["attack_paths"]["delta"])]]
     if x.has[modules.ENDPOINTS]:
-        rows.append([cell("Active threats on computers"), cell(f"{k['runtime_threats']['value']:,}"), change_cell(k["runtime_threats"]["delta"])])
+        rows.append([cell("Active threats on computers"), cell(f"{k['runtime_threats']['value']:,}"), x.chg(k["runtime_threats"]["delta"])])
     sla = m["sla_met_pct"]
     if m["resolved"]:
         sentence = (f"{plural(m['resolved'], 'cloud issue')} {'was' if m['resolved'] == 1 else 'were'} fixed in the period"
@@ -391,7 +422,7 @@ def risk_widget(x: Data) -> Widget:
     why = (f"Driven by {phrase(r['critical_findings'], 'critical finding')}" + (f" and {phrase(r['critical_paths'], 'critical attack path')}" if r["critical_paths"] else "") + "."
            if r["critical_findings"] else (f"Driven by {phrase(r['critical_paths'], 'critical attack path')}." if r["critical_paths"] else "No critical findings or critical attack paths."))
     d = r["delta"]
-    move = "No earlier score to compare with yet." if d is None else ("Unchanged since the start of the period." if d == 0 else f"{abs(d):g} points {'worse' if d > 0 else 'better'} since the start of the period.")
+    move = ("The earlier snapshot does not hold a risk score." if x.ctx.baseline is not None else "No earlier score to compare with yet.") if d is None else ("Unchanged since the start of the period." if d == 0 else f"{abs(d):g} points {'worse' if d > 0 else 'better'} since the start of the period.")
     return _w("risk", "Overall risk score", numbers=[tile(score, "out of 100, lower is better", "bad" if r["severity"] in ("critical", "high") else None)],
               sentence=f"The risk score is {score} out of 100, rated {r['severity']}. {why} {move}", chart=svg.gauge(score, fill, label=f"Risk score {score} of 100"))
 
@@ -466,7 +497,7 @@ def _method(x: Data, ids: list[str], hidden_titles: list[str]) -> dict[str, Any]
         "hidden": hidden_titles,
         "limits": ("Sentrigis observes and reports; it did not attack or change any system to produce this report. It shows what the Overview shows, as of the "
                    "time above, and is not an audit or a certification."),
-        "sla": {"critical": dashboards.sla_days()["critical"], "high": dashboards.sla_days()["high"]},
+        "sla": {"critical": dashboards.sla_days()["critical"], "high": dashboards.sla_days()["high"]}, "show_kpis": "kpis" in ids,
         "history_since": dashboards.history_since(x.db, x.w), "compare_day": x.w.compare_day.isoformat(),
         "snapshot": bool(x.ctx.baseline), "generated_by": config.settings.brand_name, "has_compliance": bool(d["compliance"]),
     }

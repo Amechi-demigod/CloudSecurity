@@ -9,7 +9,7 @@
     <p class="desc">{{ desc }}</p>
     <div class="pills">{% for p in pills %}<span class="pill {{ p.cls }}">{{ p.text }}</span>{% endfor %}</div>
   </div>
-  <div class="meta"><table><tr>{% for m in meta %}<td><div class="k">{{ m[0] }}</div><div class="v">{{ m[1] }}</div></td>{% endfor %}</tr></table></div>
+  <div class="meta"><table><tr>{% for m in meta %}<td><div class="k">{{ m[0] }}</div><div class="v{{ ' nw' if m|length > 2 }}">{{ m[1] }}</div></td>{% endfor %}</tr></table></div>
   <div class="foot">{{ foot }}</div>
 </section>
 {%- endmacro %}
@@ -17,4 +17,4 @@
 <span class="{{ 'mono ' if c.mono }}{{ 'b ' if c.bold }}{{ 'tone-' ~ c.tone if c.tone }}">{{ c.text }}</span>{% if c.sub %}<br><span class="sub{{ ' mono' if c.mono }}">{{ c.sub }}</span>{% endif %}
 {%- endmacro %}
 {% macro sevpill(sev) -%}{% if sev %}<span class="pill sev-{{ sev }}">{{ sev|capitalize }}</span>{% endif %}{%- endmacro %}
-{% macro owner_cell(o, note=none) -%}{{ o.name }}{% if o.source %}<br><span class="sub">from {{ o.source }}{% if note %}, {{ note }}{% endif %}</span>{% endif %}{%- endmacro %}
+{% macro owner_cell(o, note=none) -%}{{ o.name }}{% if o.source %}<br><span class="sub">from {{ o.source }}{% if note %} ({{ note }}){% endif %}</span>{% endif %}{%- endmacro %}

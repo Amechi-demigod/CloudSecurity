@@ -10,7 +10,7 @@
 {{ m.cover("Automated evidence", ["Compliance", "report"], r.organization,
    "What " ~ r.brand ~ " could check automatically against " ~ ("this framework" if r.frameworks|length == 1 else "these frameworks") ~ ", which controls failed and why, the evidence behind each result, and the order to fix things in.",
    r.cover_pills,
-   [("Scope", r.scope), ("Period", r.period.label), ("Data as of", r.data_as_of), ("Report ID", r.report_id)],
+   [("Scope", r.scope), ("Period", r.period.label), ("Data as of", r.data_as_of), ("Report ID", r.report_id, true)],
    "Automated evidence, not a certification. Generated automatically by " ~ r.brand ~ " from the organisation's own data." ~ (" Report: " ~ r.name ~ "." if r.name else ""), r.brand) }}
 
 {# ------------------------------------------------------------------ summary per framework #}
@@ -31,13 +31,13 @@
       <td style="width:40mm">{% if f.spark %}<svg width="{{ f.spark.w }}" height="{{ f.spark.h }}" viewBox="0 0 {{ f.spark.w }} {{ f.spark.h }}" role="img"><polyline points="{{ f.spark.line }}" fill="none" stroke="#2f5bea" stroke-width="1.6"/></svg><div class="sub">Score, {{ f.spark.n }} daily snapshots</div>{% else %}<div class="sub">No score history yet (a line appears once two daily snapshots exist).</div>{% endif %}</td>
     </tr></table>
     <table class="grid counts"><tr>
-      <td class="tile"><div class="n tone-good">{{ s.pass }}</div><div class="s">passed</div></td>
-      <td class="tile"><div class="n">{{ s.partial }}</div><div class="s">passed, need manual evidence</div></td>
+      <td class="tile"><div class="n tone-good">{{ s.pass }}</div><div class="s">passed automatically</div></td>
+      <td class="tile"><div class="n">{{ s.partial }}</div><div class="s">passed, also needs a document from you</div></td>
       <td class="tile {{ 'bad' if s.fail else '' }}"><div class="n">{{ s.fail }}</div><div class="s">failed</div></td>
       <td class="tile"><div class="n">{{ s.no_data }}</div><div class="s">not tested (no data)</div></td>
       <td class="tile"><div class="n">{{ s.manual }}</div><div class="s">manual evidence only</div></td>
     </tr></table>
-    <p class="sub" style="margin-top:1.4mm">{{ s.total }} controls in total; {{ s.assessed }} assessed automatically ({{ pct(s.coverage) }} of them). Details: <a class="pageref" href="#fw-{{ f.id }}"></a>.</p>
+    <p class="sub" style="margin-top:1.4mm">{{ s.total }} controls in total; {{ s.assessed }} assessed automatically ({{ pct(s.coverage) }} of them). Details on page <a class="pageref" href="#fw-{{ f.id }}"></a>.</p>
   </div>
   {% endfor %}
 </section>
@@ -72,36 +72,50 @@
 
 <section class="page" id="ev-{{ f.id }}">
   <div class="kicker">3 · {{ f.short_name }} · evidence</div>
-  <h1>What was checked for each control, and when</h1>
-  <p class="intro">One row per control that has automated checks. Every check is listed once, with its result and the date of the data it used, in the register that follows the table. {{ f.evidence.manual|length }} control{{ '' if f.evidence.manual|length == 1 else 's' }} with no automated check {{ 'is' if f.evidence.manual|length == 1 else 'are' }} not tested: {{ f.evidence.manual|join(', ') if f.evidence.manual else 'none' }}.</p>
+  <h1>What was checked for each control</h1>
+  <p class="intro">One row per control that was tested. Every check, with its result and source, is in the check register at the end of the evidence; the date of each source is in the sources table next to it.</p>
   {% if f.evidence.controls %}
-  <table class="ev evc"><tr><th style="width:15%">Control</th><th style="width:30%">Title</th><th style="width:16%">Result</th><th>Evidence checked</th></tr>
+  <table class="ev evc"><tr><th style="width:14%">Control</th><th style="width:30%">Title</th><th style="width:20%">Result</th><th>Checks</th></tr>
   {% for e in f.evidence.controls %}<tr>
     <td><b>{{ e.id }}</b></td><td>{{ e.title }}</td>
-    <td><span class="{{ tone_cls(e.tone) }}">{{ e.status_word }}</span>{% if e.coverage == 'partial' %}<br><span class="sub">checks cover part of the control</span>{% endif %}</td>
+    <td><span class="{{ tone_cls(e.tone) }}">{{ e.status_word }}</span></td>
     <td>{{ e.checks }} check{{ '' if e.checks == 1 else 's' }}{% if e.tally.fail %}, <span class="tone-bad">{{ e.tally.fail }} failed</span>{% endif %}{% if e.tally.no_data %}, {{ e.tally.no_data }} without data{% endif %}<br>
-      <span class="sub">{{ e.titles|join('; ') }}{% if e.more %}; and {{ e.more }} more{% endif %}.</span><br>
-      <span class="sub">{% for s in e.sources %}{{ s.name }}, as of {{ s.as_of }}{{ '; ' if not loop.last }}{% endfor %}</span></td></tr>{% endfor %}
+      <span class="sub">{{ e.titles|join('; ') }}{% if e.more %}; and {{ e.more }} more{% endif %}</span></td></tr>{% endfor %}
   </table>
+  {% else %}<p class="p9">No control of this framework could be tested automatically.</p>{% endif %}
+  {% if f.evidence.untested %}
+  <div class="block"><div class="cap">Not tested: no data in this scope ({{ f.evidence.untested|length }})</div>
+  <ul class="oneline">{% for u in f.evidence.untested %}<li><b>{{ u.id }}</b> {{ u.title }}</li>{% endfor %}</ul></div>
   {% endif %}
-  {% if f.evidence.register %}
-  <div class="block"><div class="cap">Check register for {{ f.short_name }}</div>
-  <table class="ev evc"><tr><th style="width:36%">Check</th><th style="width:13%">Result</th><th style="width:17%">Counted</th><th style="width:22%">Source</th><th>As of</th></tr>
-  {% for c in f.evidence.register %}<tr><td>{{ c.title }}<br><span class="sub mono">{{ c.id }} · used by {{ c.used_by }} control{{ '' if c.used_by == 1 else 's' }}</span></td>
-    <td><span class="{{ 'tone-bad' if c.status == 'fail' else ('tone-good' if c.status == 'pass' else '') }}">{{ c.result }}</span></td><td>{{ c.count }}</td><td>{{ c.source }}</td><td>{{ c.as_of }}</td></tr>{% endfor %}
-  </table></div>
+  {% if f.evidence.manual %}
+  <div class="block"><div class="cap">Manual evidence only, not assessed by {{ r.brand }} ({{ f.evidence.manual|length }})</div>
+  <p class="sub">{{ f.evidence.manual|join(', ') }}</p></div>
   {% endif %}
 </section>
 {% endfor %}
 
+{# ------------------------------------------------------------------ register and sources, once #}
+<section class="page" id="sec-register">
+  <div class="kicker">4 · Check register and sources</div>
+  <h1>Every check used, with its source and date</h1>
+  <p class="intro">Each check is listed once, whichever frameworks use it. Results that read "Found" mean the check looks for a problem and found it; "Not found" means it looked and there was none.</p>
+  <div class="block"><div class="cap">Sources and the date of their data</div>
+  <table class="def">{% for s in r.sources %}<tr><td style="width:62mm"><b>{{ s.name }}</b></td><td>{{ s.as_of }}</td></tr>{% endfor %}</table></div>
+  <div class="block"><div class="cap">Check register ({{ r.register|length }} checks)</div>
+  <table class="ev evc"><tr><th style="width:48%">Check</th><th style="width:30%">Result</th><th>Source</th></tr>
+  {% for c in r.register %}<tr><td>{{ c.title }}<br><span class="sub mono">{{ c.id }} · {{ c.used_by }} control{{ '' if c.used_by == 1 else 's' }}</span></td>
+    <td><span class="{{ 'tone-bad' if c.status == 'fail' else ('tone-good' if c.status == 'pass' else '') }}">{{ c.result }}</span></td><td>{{ c.source }}</td></tr>{% endfor %}
+  </table></div>
+</section>
+
 {# ------------------------------------------------------------------ accepted risks #}
 {% set ex = r.exceptions %}
 <section class="page" id="sec-exceptions">
-  <div class="kicker">4 · Accepted risks and exceptions</div>
+  <div class="kicker">5 · Accepted risks and exceptions</div>
   <h1>{% if ex['items'] %}{{ ex['items']|length }} accepted risk{{ '' if ex['items']|length == 1 else 's' }} or exception{{ '' if ex['items']|length == 1 else 's' }}{% if ex.expired %}, {{ ex.expired }} expired{% endif %}{% else %}No accepted risks or exceptions{% endif %}</h1>
   <p class="intro">{{ ex.note }}</p>
   {% if ex['items'] %}
-  <table class="ev"><tr><th style="width:27%">What</th><th style="width:15%">Where</th><th style="width:25%">Reason given</th><th style="width:13%">Set by</th><th style="width:10%">Ends</th><th>State</th></tr>
+  <table class="ev"><tr><th style="width:24%">What</th><th style="width:13%">Where</th><th style="width:21%">Reason given</th><th style="width:13%">Set by</th><th style="width:12%">Ends</th><th style="width:17%">State</th></tr>
   {% for e in ex['items'] %}<tr><td><b>{{ e.title }}</b><br><span class="sub">{{ e.what }}, set {{ e.set_on }}</span></td><td>{{ e.scope }}</td><td>{{ e.reason }}</td><td>{{ e.by }}</td><td>{{ e.until }}</td>
     <td><span class="{{ tone_cls(e.tone) }}">{{ e.state }}</span></td></tr>{% endfor %}
   </table>
@@ -114,7 +128,7 @@
 {# ------------------------------------------------------------------ fix plan #}
 {% set plan = r.plan %}
 <section class="page" id="sec-plan">
-  <div class="kicker">5 · Fix plan</div>
+  <div class="kicker">6 · Fix plan</div>
   <h1>{{ plan.steps|length }} fix{{ '' if plan.steps|length == 1 else 'es' }}, in order of urgency</h1>
   <p class="intro">One step per failed check, because the same check often fails several controls, in one or more frameworks. Ordered by fix-by date: overdue first, then by how many controls the fix closes.</p>
   {% set ns = namespace(band=none) %}
@@ -139,14 +153,11 @@
 {# ------------------------------------------------------------------ method #}
 {% set md = r.method %}
 <section class="page" id="sec-method">
-  <div class="kicker">6 · Method, sources and limits</div>
+  <div class="kicker">7 · Method, sources and limits</div>
   <h1>How this report was made</h1>
   <div class="block" style="margin-top:3mm"><h2>How results are worked out</h2><p class="p9">{{ md.how }}</p></div>
   <div class="block"><h2>Words used in this report</h2>
     <table class="def">{% for d in md.definitions %}<tr><td style="width:44mm"><b>{{ d.term }}</b></td><td>{{ d.text }}</td></tr>{% endfor %}</table></div>
-  <div class="block"><h2>Sources and freshness</h2>
-    <table class="def"><tr><td style="width:52mm;color:#5b6678">Source</td><td style="color:#5b6678">What it gives</td><td style="width:36mm;color:#5b6678">As of</td></tr>
-    {% for s in md.sources %}<tr><td>{{ s.name }}</td><td>{{ s.gives }}</td><td>{{ s.as_of }}</td></tr>{% endfor %}</table></div>
   <div class="block"><h2>Frameworks and mapping</h2>
     <table class="def">{% for fw in md.frameworks %}<tr><td style="width:52mm"><b>{{ fw.name }}</b><br><span class="sub">version {{ fw.version }}, mapping {{ fw.mapping_version }}</span></td><td>{{ fw.notice }}</td></tr>{% endfor %}</table></div>
   <div class="note"><h2>Limits</h2><p>{{ md.limits }}</p></div>

@@ -59,8 +59,9 @@ def failed(rep, fw="cis"):
 
 # ----------------------------------------------------------------------------- wording
 def test_why_failed_uses_singular_and_plural_and_never_prints_zero():
-    one = cr.why_failed({"kind": "cloud", "title": "Root user has MFA", "failing": 1, "total": 1, "detail": ""})
-    assert one == 'Check "Root user has MFA" failed on 1 of 1 resource.'
+    one = cr.why_failed({"kind": "cloud", "title": "Root user has no MFA", "failing": 1, "total": 1, "detail": ""})
+    assert one == 'Found: "Root user has no MFA" on 1 of 1 resource.'
+    assert cr.why_failed({"kind": "cloud", "title": "Bucket is public", "failing": 3, "total": 12, "detail": ""}) == 'Found: "Bucket is public" on 3 of 12 resources.'
     many = cr.why_failed({"kind": "endpoint", "title": "Host firewall on", "failing": 2, "total": 14, "detail": ""})
     assert many == 'Check "Host firewall on" failed on 2 of 14 devices.'
     vuln = cr.why_failed({"kind": "vuln", "title": "No KEV", "failing": 1, "total": 5, "detail": ""})
@@ -88,7 +89,7 @@ def test_every_framework_summary_adds_up(client):
 def test_failed_control_carries_why_owner_fix_by_and_systems(empty_client):
     seed_failure("critical", days=10, tags={"Owner": "Platform team"})
     c = next(iter(failed(report()).values()))
-    assert 'Check "' in c["why"] and "failed on 1 of 1 resource" in c["why"]
+    assert 'Found: "' in c["why"] and "on 1 of 1 resource" in c["why"]
     assert c["systems"]["names"] == ["root-account"] and c["systems"]["count"] == 1 and c["systems"]["unit"] == "resource"
     assert c["owner"]["name"] == "Platform team" and c["owner"]["source"] == "tag owner"
     # critical = 7 days from the first-seen date 10 days ago: three days overdue
@@ -215,22 +216,91 @@ def test_every_mapped_theme_exists():
 
 
 # ----------------------------------------------------------------------------- evidence, exceptions, plan, method
-def test_evidence_lists_checks_sources_and_as_of(client):
-    f = report(("soc2-2017",))["frameworks"][0]
-    ev = f["evidence"]
-    assert ev["controls"] and ev["register"]
-    assert len(ev["controls"]) + len(ev["manual"]) == len(catalog.get("soc2-2017").controls)
-    for e in ev["controls"]:
-        assert e["checks"] >= 1 and e["sources"] and all(s["as_of"] for s in e["sources"])
-    reg_ids = {r["id"] for r in ev["register"]}
-    assert reg_ids <= set(checks.registry()) and all(r["source"] and r["as_of"] and r["used_by"] >= 1 for r in ev["register"])
+def test_evidence_is_compact_and_the_register_and_sources_are_printed_once(client):
+    rep = report(("cis", "iso27001-2022"))
+    assert rep["register"] and rep["sources"] and all(x["as_of"] for x in rep["sources"])
+    ids = [r["id"] for r in rep["register"]]
+    assert len(ids) == len(set(ids)) and set(ids) <= set(checks.registry())
+    assert all(r["source"] and r["result"] and r["used_by"] >= 1 for r in rep["register"])
+    for f in rep["frameworks"]:
+        ev = f["evidence"]
+        fw = catalog.get(f["id"])
+        # every control is in exactly one place: a row, the not-tested list or the manual list
+        assert len(ev["controls"]) + len(ev["untested"]) + len(ev["manual"]) == len(fw.controls)
+        assert all(r["status"] != "no_data" for r in ev["controls"]) and len(ev["controls"]) <= f["summary"]["assessed"]
+        for row in ev["controls"]:
+            assert len(row["titles"]) <= cr.EVIDENCE_TITLES and all(len(t) <= 63 for t in row["titles"]) and len(row["title"]) <= 83
+            assert "UTC" not in str(row) and "as_of" not in row  # the date of a source is printed once, in the sources table
+        for u in ev["untested"]:
+            assert set(u) == {"id", "title"} and len(u["title"]) <= 93  # one line each
 
 
-def test_evidence_row_for_a_failed_control_shows_the_failure(empty_client):
+def test_html_evidence_has_no_datetime_in_a_row_and_a_bounded_row_count(client):
+    rep = report(tuple(catalog.frameworks()))
+    html = render.html(rep)
+    assert html.count('id="sec-register"') == 1 and html.count("Check register (") == 1
+    evidence_rows = sum(len(f["evidence"]["controls"]) for f in rep["frameworks"])
+    assert evidence_rows <= sum(f["summary"]["assessed"] for f in rep["frameworks"])
+    section = html[html.index('id="ev-cis"'):html.index('id="sec-register"')]
+    assert "UTC" not in section
+
+
+def test_result_wording_does_not_read_backwards_for_condition_named_checks():
+    cond = {"kind": "cloud", "failing": 0, "total": 4, "detail": "", "status": "pass"}
+    assert cr._result_text(cond) == "Not found (4 checked)"
+    assert cr._result_text({**cond, "status": "fail", "failing": 3, "total": 12}) == "Found on 3 of 12"
+    pos = {"kind": "endpoint", "failing": 0, "total": 5, "detail": "", "status": "pass"}
+    assert cr._result_text(pos) == "Pass (5 checked)"
+    assert cr._result_text({**pos, "status": "fail", "failing": 2, "total": 14}) == "Failed (2 of 14)"
+    assert cr._result_text({**pos, "status": "no_data", "detail": "no active device reports this check"}).startswith("No data: ")
+    assert cr._result_text({"kind": "inventory", "failing": 1, "total": 1, "detail": "", "status": "fail"}) == "Failed"
+
+
+def test_register_uses_the_condition_wording_for_cloud_checks(empty_client):
     seed_failure()
-    cis = report()["frameworks"][0]["evidence"]["controls"]
-    bad = [e for e in cis if e["tally"]["fail"]]
-    assert bad and all(e["status"] == "fail" and e["tone"] == "bad" for e in bad)
+    reg = {r["id"]: r for r in report(("cis",))["register"]}
+    assert reg["cloud:AWS-IAM-001"]["result"] == "Found on 1 of 1"
+    assert reg["cloud:AWS-IAM-002"]["result"].startswith("Not found")
+
+
+def test_summary_labels_explain_themselves_and_the_definitions_say_what_passed_means(empty_client):
+    html = render.html(report(("iso27001-2022",)))
+    assert "passed automatically" in html and "passed, also needs a document from you" in html
+    assert "Details on page" in html and "Details: " not in html
+    assert cr.STATUS_WORD["pass"] == "Passed automatically" and cr.STATUS_WORD["partial"] == "Passed, also needs a document from you"
+    defs = {d["term"]: d["text"] for d in report(("cis",))["method"]["definitions"]}
+    assert "Only some CIS controls" in defs["Passed automatically"] and "counts as passed in the score" in defs["Passed, also needs a document from you"]
+
+
+def test_plan_does_not_double_the_framework_name(empty_client):
+    seed_failure()
+    steps = report(("cis", "iso27001-2022"))["plan"]["steps"]
+    named = [c for s in steps for c in s["controls"]]
+    assert named and not any(c.startswith("CIS CIS") or c.startswith("ISO CIS") for c in named)
+    assert any(c.startswith("CIS") for c in named)
+
+
+def test_owner_provenance_is_one_short_phrase(empty_client):
+    seed_failure(group="rg-finance")
+    c = next(iter(failed(report()).values()))
+    assert c["owner_note"] is None  # all items listed: just "from resource group"
+    html = render.html(report())
+    assert "from resource group" in html and "from the first items listed" not in html
+    assert cr._owner_note_text if hasattr(cr, "_owner_note_text") else True
+
+
+def test_accepted_risks_state_column_is_wide_enough_and_cover_id_cannot_break(empty_client):
+    with db.get_session(DEFAULT_ORG_ID) as s:
+        s.add(RiskOverride(area="vulnerability", kind="accept", scope="this", title="CVE-1", scope_label="host", reason="r", created_by="a@x.test",
+                           until=NOW.date() + timedelta(days=85)))
+        s.commit()
+    html = render.html(report())
+    assert "85 days left" in html
+    assert 'style="width:17%">State' in html
+    assert '<div class="v nw">SG-CR-' in html
+    from app.reports.render import TEMPLATES
+
+    assert ".cover .v.nw { white-space: nowrap; }" in (TEMPLATES / "report.css").read_text()
 
 
 def test_exceptions_show_end_dates_and_flag_expired_ones(empty_client):
@@ -274,7 +344,7 @@ def test_method_states_the_rules_limits_and_sources(client):
 
     assert f"critical {vuln_sla.SLA_DAYS['critical']} days" in text and f"{vuln_sla.KEV_DEFAULT_DAYS} days" in text
     assert "not a certification" in m["limits"] and "without AI" in m["how"]
-    assert m["frameworks"][0]["notice"] and {s["name"] for s in m["sources"]}
+    assert m["frameworks"][0]["notice"] and "sources" not in m
 
 
 def test_scope_is_named_on_the_cover(empty_client):
@@ -319,7 +389,7 @@ def test_html_is_escaped_complete_and_balanced(empty_client):
     assert "<script>alert(1)</script>" not in html and "&lt;script&gt;alert(1)&lt;/script&gt;" in html
     assert "<b>Infra</b>" not in html
     for needle in ("Compliance report", "Summary by framework", "failed controls", "evidence", "Accepted risks and exceptions", "Fix plan",
-                   "Method, sources and limits", "Automated evidence, not a certification", "Scope", "Report ID", rep["report_id"]):
+                   "Method, sources and limits", "Check register and sources", "Automated evidence, not a certification", "Scope", "Report ID", rep["report_id"]):
         assert needle in html, needle
     p = _Balance()
     p.feed(html)

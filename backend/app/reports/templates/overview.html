@@ -9,7 +9,7 @@
    ([{"text": "Risk score " ~ h.score ~ " / 100", "cls": "navy"}] if h.score is not none else []) +
    ([{"text": h.open ~ " open issue" ~ ("" if h.open == 1 else "s"), "cls": "navy"}] if h.open else [{"text": "No open issues", "cls": "navy"}]) +
    ([{"text": h.serious ~ " critical or high", "cls": "red"}] if h.serious else []),
-   [("Scope", r.scope), ("Period", r.period.label), ("Data as of", r.data_as_of), ("Report ID", r.report_id)],
+   [("Scope", r.scope), ("Period", r.period.label), ("Data as of", r.data_as_of), ("Report ID", r.report_id, true)],
    "Generated automatically by " ~ r.brand ~ " from the organisation's own data. The same figures as the Overview page.", r.brand) }}
 
 <section class="page" id="sec-widgets">
@@ -46,9 +46,9 @@
   <h1>How this report was made</h1>
   <div class="block" style="margin-top:3mm"><h2>Where the numbers come from</h2><p class="p9">{{ md.how }}</p></div>
   <div class="block"><h2>What "since last period" means</h2><p class="p9">{{ md.change }}</p>
-    <p class="p9" style="margin-top:1.5mm">{% if md.snapshot %}An earlier snapshot was found for {{ md.compare_day }}.{% elif md.history_since %}No snapshot as old as {{ md.compare_day }} exists yet; history starts on {{ md.history_since }}.{% else %}No snapshot history exists yet.{% endif %}</p></div>
+    <p class="p9" style="margin-top:1.5mm">{% if md.snapshot %}An earlier snapshot was found for {{ md.compare_day }}. Where a row says "not in the earlier snapshot", that snapshot does not hold that figure.{% elif md.history_since %}No snapshot as old as {{ md.compare_day }} exists yet; history starts on {{ md.history_since }}.{% else %}No snapshot history exists yet.{% endif %}</p></div>
   <div class="block"><h2>Who owns an item</h2><p class="p9">{{ md.owner }}</p></div>
-  <div class="block"><h2>Fix-by targets</h2><p class="p9">In Key numbers, a cloud issue counts as fixed on time when it was fixed within {{ '%g'|format(md.sla.critical) }} days (critical) or {{ '%g'|format(md.sla.high) }} days (high) of first being seen. These targets are set in the server settings.</p></div>
+  {% if md.show_kpis %}<div class="block"><h2>Targets behind "met their fix-by target"</h2><p class="p9">In Key numbers, a cloud issue counts as fixed on time when it was fixed within {{ '%g'|format(md.sla.critical) }} days (critical) or {{ '%g'|format(md.sla.high) }} days (high) of first being seen. These are the dashboard's own targets (server settings DASHBOARD_SLA_CRITICAL_DAYS and DASHBOARD_SLA_HIGH_DAYS). They are separate from the fix-by dates used for software flaws and in the compliance report.</p></div>{% endif %}
   {% if md.hidden %}<div class="block"><h2>Not in this report</h2><p class="p9">{{ md.hidden|join(', ') }}. These are switched off in Customize or need a module your organisation does not have.</p></div>{% endif %}
   <div class="note"><h2>Limits</h2><p>{{ md.limits }}</p></div>
 </section>

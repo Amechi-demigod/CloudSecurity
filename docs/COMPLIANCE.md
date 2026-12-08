@@ -164,16 +164,18 @@ Pages, in order:
 1. **Cover**: organisation, framework(s), scope (whole organisation, one cloud account or one device group),
    period, data-as-of time and report ID (`SG-CR-<date>-<org>`).
 2. **Summary by framework**: score now; the score at the last report and the change (see below); passed, passed
-   but needing manual evidence, failed, not tested (no data) and manual-only counts; a score line over time once
+   also needing a document from you, failed, not tested (no data) and manual-only counts ("Passed automatically" means every mapped check passes and the mapping covers the whole control, which only some CIS controls do; the others reach "Passed, also needs a document from you", which counts as passed in the score); a score line over time once
    two daily snapshots exist.
 3. Per framework, **failed controls** grouped by cause: by the Executive report's theme when one of the failed
    checks belongs to one (storage anyone can read, databases reachable from the internet, too many people can
    change everything, software past end of support, ...), otherwise by the framework's own control family. Each
    control shows its ID and short title, why it failed (the failed checks in one sentence each), the affected
    systems by name, the owner, the fix-by date and what changed since the last report.
-4. Per framework, **evidence**: one row per control with automated checks (result, number of checks, failures, the
-   check titles, source and "as of" date), then a register that lists every check once with its result, count,
-   source and as-of date. Controls with no automated check are listed by ID as not tested.
+4. Per framework, **evidence**: one compact row per tested control (result, number of checks, failures, the first
+   check titles), then one line per control that could not be tested (no data) and the manual-only controls by ID.
+   Then, once for the whole report, the **check register** (every check once with its result and source; checks that
+   name a problem read "Found on 3 of 12" / "Not found (4 checked)", checks named as a good state read "Pass" /
+   "Failed") and a small **sources table** with the "as of" date of each source.
 5. **Accepted risks and exceptions**: active acceptances (and severity changes) with who set them, the reason and
    the end date; ones that ended by expiry in the last 90 days are listed and flagged **Expired**.
 6. **Fix plan**: one step per failed check (the same check often fails controls in several frameworks), ordered:

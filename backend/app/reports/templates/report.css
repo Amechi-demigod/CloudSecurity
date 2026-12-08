@@ -209,3 +209,7 @@ table.evc td { font-size: 8.6pt; }
 .legend .sw { display: inline-block; width: 2.6mm; height: 2.6mm; border-radius: 0.6mm; margin: 0 1mm 0 2.4mm; vertical-align: middle; }
 .chartbox { margin-top: 2.5mm; }
 .chartbox svg { display: block; }
+ul.oneline { margin: 0; padding: 0; list-style: none; columns: 1; }
+ul.oneline li { font-size: 8.6pt; line-height: 1.35; padding: 0.5mm 0; border-top: 0.3pt solid #f0f2f6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cover .v.nw { white-space: nowrap; }
+.cover .meta td:last-child { width: 52mm; }
