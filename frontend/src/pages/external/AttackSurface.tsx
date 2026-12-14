@@ -110,11 +110,10 @@ function TargetRow({ t, systems, issues, admin, analyst, anyRunning, scanning, o
         <div className="mt-3 space-y-3 text-sm">
           {t.proof && (
             <div className="space-y-2">
-              <p className="text-ink-2">Prove you control this domain with either option, then choose Verify. Subdomains of a verified domain are covered.</p>
-              <p className="font-medium text-ink">Option 1: DNS TXT record on <code>{t.proof.txt_name}</code> (or on <code>{t.proof.txt_name_alt}</code>)</p>
+              <p className="text-ink-2">Prove you control this domain with a DNS TXT record, then choose Verify. Subdomains of a verified domain are covered.</p>
+              <p className="font-medium text-ink">Add a TXT record named <code>_sentrigis</code> (full name <code>{t.proof.txt_name}</code>) with this value</p>
               <CodeBlock code={t.proof.txt_value} label="TXT record value" />
-              <p className="font-medium text-ink">Option 2: a file at <code>{t.proof.file_url}</code> containing only</p>
-              <CodeBlock code={t.proof.file_content} label="verification file content" />
+              <p className="text-xs text-ink-3">DNS changes can take a while to appear.</p>
             </div>
           )}
           {t.kind !== "domain" && !t.verified && (

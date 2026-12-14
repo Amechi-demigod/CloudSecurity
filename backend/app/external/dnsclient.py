@@ -6,6 +6,7 @@ from __future__ import annotations
 import random
 import socket
 import struct
+from concurrent.futures import ThreadPoolExecutor
 
 TYPES = {"A": 1, "NS": 2, "CNAME": 5, "MX": 15, "TXT": 16, "AAAA": 28}
 _NAMES = {v: k for k, v in TYPES.items()}
@@ -90,6 +91,7 @@ def parse(msg: bytes) -> list[tuple[str, str]]:
     return out
 
 
+PUBLIC = ("1.1.1.1", "9.9.9.9")
 UDP_SIZE = 4096  # the EDNS0 payload size we advertise (and the buffer we read)
 
 
@@ -147,10 +149,27 @@ def query_server(server: str, name: str, rtype: str, timeout: float = 3.0, recur
 
 
 def query(name: str, rtype: str, timeout: float = 3.0) -> list[str]:
-    """Values of the records of `rtype` (empty on NXDOMAIN / no data / failure). The first resolver that answers
-    wins."""
-    for server in resolvers():
-        got = query_server(server, name, rtype, timeout)
-        if got is not None:
-            return got
-    return []
+    """Values of the records of `rtype` (empty on NXDOMAIN / no data / failure). The first local resolver that answers
+    wins, except for TXT: local stub resolvers can drop records from large TXT sets, so the public resolvers are asked
+    too (in parallel, bounded by `timeout`) and the answers are unioned."""
+    pool = None
+    futures = []
+    if rtype == "TXT":
+        pool = ThreadPoolExecutor(max_workers=len(PUBLIC))
+        futures = [pool.submit(query_server, r, name, rtype, timeout) for r in PUBLIC]
+    out: list[str] = []
+    try:
+        for server in resolvers():
+            got = query_server(server, name, rtype, timeout)
+            if got is not None:
+                out = got
+                break
+        for f in futures:
+            try:
+                out = out + [v for v in (f.result(timeout=timeout + 0.5) or []) if v not in out]
+            except Exception:  # a slow or failed public resolver adds nothing
+                out = list(out)
+    finally:
+        if pool:
+            pool.shutdown(wait=False, cancel_futures=True)
+    return out

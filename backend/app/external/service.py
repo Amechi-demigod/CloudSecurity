@@ -280,12 +280,25 @@ def check_domain_proof(domain: str, token: str) -> tuple[str | None, str]:
         dns = (f"A Sentrigis verification record is present ({_mask(others[0])}) but its value is different. It "
                f"belongs to another Sentrigis organisation or an older attempt. Use this organisation's value: {want}")
     elif answered:
-        dns = (f"No Sentrigis verification record was found. Add a TXT record named @ with the value {want} (or on "
-               f"_sentrigis.{domain}). DNS changes can take a while to appear, so try again in a few minutes.")
+        dns = (f"No Sentrigis verification record was found. Add a TXT record named _sentrigis (the full name is "
+               f"_sentrigis.{domain}) with the value {want}. DNS changes can take "
+               "a while to appear, so try again in a few minutes.")
     else:
         dns = (f"We could not complete the DNS lookups for {domain} (they failed or timed out). Please try again "
                "later.")
-    return None, f"{dns} The file https://{domain}{PROOF_PATH} was also checked and was not found or did not contain the token."
+    return None, dns
+
+
+def _brief(detail: str, limit: int = 255) -> str:
+    """The leading whole sentences of `detail` that fit the stored last_check_error column (the verify response
+    carries the full text)."""
+    out = ""
+    for part in re.split(r"(?<=\.) ", detail):
+        nxt = f"{out} {part}".strip()
+        if len(nxt) > limit:
+            break
+        out = nxt
+    return out or detail[:limit]
 
 
 def verify_target(db: Session, t: ExternalTarget, actor: User, ip: str | None) -> dict[str, Any]:
@@ -296,7 +309,7 @@ def verify_target(db: Session, t: ExternalTarget, actor: User, ip: str | None) -
     method, detail = check_domain_proof(t.value, t.token)
     t.last_check_at = utcnow()
     if method is None:
-        t.last_check_error = detail[:255]
+        t.last_check_error = _brief(detail)
         audit(db, "external_target_verify_failed", actor=actor, target=f"external_target:{t.value}", ip=ip)
         return {"verified": False, "error": detail}
     t.verified_method, t.verified_at, t.verified_detail, t.last_check_error = method, utcnow(), detail, None
@@ -424,7 +437,7 @@ def build_plan(db: Session, now: datetime, only_host: str | None = None, only_ta
                 method, detail = check_domain_proof(t.value, t.token)
                 t.last_check_at = now
                 if method is None:
-                    t.last_check_error = detail[:255]
+                    t.last_check_error = _brief(detail)
                     skipped.append({"value": t.value, "reason": "the ownership proof is no longer found"})
                     continue
                 t.last_check_error = None

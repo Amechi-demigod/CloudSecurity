@@ -1387,7 +1387,7 @@ def test_no_record_message(monkeypatch):
     method, msg = service.check_domain_proof("example.com", TOK)
     assert method is None and msg.startswith("No Sentrigis verification record was found.")
     assert f"sentrigis-verification={TOK}" in msg and "_sentrigis.example.com" in msg and "take a while" in msg
-    assert "not found" in msg and len(msg.split(" The file")[0]) <= 255
+    assert "@" not in msg and "well-known" not in msg and len(service._brief(msg)) <= 255
 
 
 def test_lookup_failure_message(monkeypatch):
