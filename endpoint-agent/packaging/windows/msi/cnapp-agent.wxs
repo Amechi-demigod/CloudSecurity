@@ -54,7 +54,7 @@
     <Property Id="CNAPP_KEEP_STATE" Secure="yes" />
     <!-- Remote-wipe opt-in (1 / 0; unset = keep). docs/DEVICE_MANAGEMENT.md#remote-wipe-windows -->
     <Property Id="CNAPP_ALLOW_WIPE" Secure="yes" />
-    <!-- 1: an already enrolled device moves to a different server (`configure --reenroll`). -->
+    <!-- 1: an already enrolled device moves to a different server (the re-enroll option of `configure`). -->
     <Property Id="CNAPP_REENROLL" Secure="yes" />
     <!-- Fixed-length placeholder that the CNAPP server overwrites in place for a
          pre-configured download (backend/app/services/msipatch.py); ignored by

@@ -316,8 +316,12 @@ func (b *boolish) Set(v string) error {
 // It never fails the installer: a kept enrollment is explained, not an error.
 func configureEnrolled(p state.Paths, st *state.State, cfg *state.EnrollConfig, reenroll bool) error {
 	// The installer log gets the message on stdout; the agent log gets it too.
-	_, _ = logx.Setup(p.LogFile(), false, slog.LevelInfo)
-	defer quietLogs()
+	if closer, err := logx.Setup(p.LogFile(), false, slog.LevelInfo); err == nil {
+		// Reset the logger first, then release the file (Windows cannot delete an open file).
+		defer func() { quietLogs(); _ = closer.Close() }()
+	} else {
+		defer quietLogs()
+	}
 	if state.SameServer(cfg.ServerURL, st.ServerURL) {
 		fmt.Printf("Already enrolled as device %s with %s: enrollment config not written "+
 			"(use `cnapp-agent enroll` to re-enroll).\n", st.DeviceID, st.ServerURL)
