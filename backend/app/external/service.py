@@ -8,7 +8,9 @@ import logging
 import re
 import secrets
 import threading
+import time
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -180,23 +182,110 @@ async def _http_proof(domain: str, token: str) -> bool:
     return bool(r and r["status"] == 200 and token.encode() in r["body"])
 
 
+PUBLIC_RESOLVERS = ("1.1.1.1", "9.9.9.9")
+DNS_NS_BUDGET = 4.0  # seconds to find the nameservers
+DNS_TOTAL_BUDGET = 9.0  # seconds for all the DNS lookups together
+_PROOF_PREFIX = "sentrigis-verification="
+
+
+def _mask(value: str) -> str:
+    return value[:len(_PROOF_PREFIX) + 4] + "\u2026"
+
+
+def _zone_names(domain: str) -> list[str]:
+    labels = domain.split(".")
+    return [".".join(labels[i:]) for i in range(len(labels) - 1)]  # never a bare TLD
+
+
+def _nameserver_ips(domain: str, deadline: float) -> list[str]:
+    """Checked public addresses of the domain's nameservers (the zone apex's when the domain has none)."""
+    for zone in _zone_names(domain):
+        if time.monotonic() > deadline:
+            break
+        ns = dnsclient.query(zone, "NS", timeout=2.0)
+        if not ns:
+            continue
+        ips: list[str] = []
+        for host in ns[:4]:
+            try:
+                ips.extend(guard.resolve_public_sync(host.rstrip("."))[:2])
+            except guard.BlockedAddress:
+                log.debug("nameserver %s skipped by the address guard", host)
+        return list(dict.fromkeys(ips))
+    return []
+
+
+def _dns_proof_values(domain: str) -> tuple[set[str], bool]:
+    """(every TXT value seen on the domain and _sentrigis.<domain> from every source, whether any source answered).
+    Sources: this server's resolvers, the domain's own nameservers (no recursion) and public resolvers. One stale or
+    truncating resolver cannot hide the record: the answers are unioned."""
+    start = time.monotonic()
+    names = (domain, f"_sentrigis.{domain}")
+    values: set[str] = set()
+    answered = False
+    lock = threading.Lock()
+    ex = ThreadPoolExecutor(max_workers=16)
+
+    def record(vals: list[str] | None) -> None:
+        nonlocal answered
+        with lock:
+            if vals is not None:
+                answered = True
+                values.update(v.strip().strip('"') for v in vals)
+
+    def local(name: str) -> None:
+        got = dnsclient.query(name, "TXT", timeout=3.0)
+        record(got or None)  # an empty local answer is not evidence that the lookup worked
+
+    def direct(server: str, name: str, recurse: bool) -> None:
+        try:
+            record(dnsclient.query_server(guard.check_ip(server), name, "TXT", timeout=3.0, recurse=recurse))
+        except guard.BlockedAddress:
+            pass
+
+    try:
+        ns_future = ex.submit(_nameserver_ips, domain, start + DNS_NS_BUDGET)
+        futures = [ex.submit(local, n) for n in names]
+        futures += [ex.submit(direct, r, n, True) for r in PUBLIC_RESOLVERS for n in names]
+        try:
+            ns_ips = ns_future.result(timeout=max(0.1, start + DNS_NS_BUDGET - time.monotonic()))
+        except Exception:
+            ns_ips = []
+        futures += [ex.submit(direct, ip, n, False) for ip in ns_ips[:6] for n in names]
+        wait(futures, timeout=max(0.1, start + DNS_TOTAL_BUDGET - time.monotonic()))
+    finally:
+        ex.shutdown(wait=False, cancel_futures=True)
+    with lock:
+        return set(values), answered
+
+
 def check_domain_proof(domain: str, token: str) -> tuple[str | None, str]:
     """(method, detail) when the ownership proof is found (DNS TXT first, then the well-known file), else
-    (None, why not). DNS and HTTP go through the address guard."""
-    want = f"sentrigis-verification={token}"
-    for name in (domain, f"_sentrigis.{domain}"):
-        try:
-            if any(v.strip().strip('"') == want for v in dnsclient.query(name, "TXT")):
-                return "dns", f"TXT record on {name}"
-        except Exception:
-            log.debug("TXT lookup failed for %s", name, exc_info=True)
+    (None, why not, in words fit for a customer). DNS and HTTP go through the address guard."""
+    want = f"{_PROOF_PREFIX}{token}"
+    try:
+        seen, answered = _dns_proof_values(domain)
+    except Exception:
+        log.debug("TXT lookups failed for %s", domain, exc_info=True)
+        seen, answered = set(), False
+    if want in seen:
+        return "dns", f"TXT record on {domain} or _sentrigis.{domain}"
     try:
         if asyncio.run(_http_proof(domain, token)):
             return "http", f"https://{domain}{PROOF_PATH}"
     except Exception:
         log.debug("HTTP proof failed for %s", domain, exc_info=True)
-    return None, ("no TXT record sentrigis-verification=<token> on the domain or _sentrigis.<domain>, and no "
-                  f"{PROOF_PATH} file containing the token, was found")
+    others = sorted(v for v in seen if v.startswith(_PROOF_PREFIX))
+    if others:
+        dns = (f"A Sentrigis verification record is present ({_mask(others[0])}) but its value is different. It "
+               f"belongs to another Sentrigis organisation or an older attempt. Use this organisation's value: {want}")
+    elif answered:
+        dns = (f"No Sentrigis verification record was found. Add a TXT record named @ with the value {want} (or on "
+               f"_sentrigis.{domain}). DNS changes can take a while to appear, so try again in a few minutes.")
+    else:
+        dns = (f"We could not complete the DNS lookups for {domain} (they failed or timed out). Please try again "
+               "later.")
+    return None, f"{dns} The file https://{domain}{PROOF_PATH} was also checked and was not found or did not contain the token."
 
 
 def verify_target(db: Session, t: ExternalTarget, actor: User, ip: str | None) -> dict[str, Any]:

@@ -296,9 +296,10 @@ def test_domain_verification_by_http_file_and_failure(client, monkeypatch):
     assert t["proof"]["file_url"] == f"https://{DOM}/.well-known/sentrigis-verification.txt"
     # the wrong proof is not accepted
     t2 = add_domain(client, "other.org")
+    monkeypatch.setattr("app.external.dnsclient.query_server", lambda *a, **k: [])
     monkeypatch.setattr(service, "_http_proof", lambda d, tok: _async(False))
     r = client.post(f"/api/external/targets/{t2['id']}/verify").json()
-    assert not r["verified"] and "no TXT record" in r["error"]
+    assert not r["verified"] and "No Sentrigis verification record" in r["error"]
 
 
 def test_http_proof_goes_through_the_guard(monkeypatch):
@@ -1253,3 +1254,168 @@ def test_grouped_findings_org_isolation_and_viewer_access(client):
     assert "other-check" not in {g["check_id"] for g in client.get("/api/external/findings/grouped").json()}
     assert c.get("/api/external/findings", params={"target": "tgtA"}).status_code == 404  # not their target
     assert c.get("/api/external/findings/grouped", params={"target": "tgtA"}).status_code == 404
+
+
+# ----------------------------------------------------------------------------- DNS client and ownership lookups
+import time  # noqa: E402
+
+from app.external import dnsclient  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _no_real_dns(monkeypatch):
+    """No test reaches a real DNS server: direct lookups fail unless a test installs its own."""
+    monkeypatch.setattr(dnsclient, "query_server", lambda *a, **k: None)
+    monkeypatch.setattr(dnsclient, "query", lambda *a, **k: [])
+
+
+def _txt_answer(qid: int, name: str, values: list[str], tc: bool = False, rcode: int = 0) -> bytes:
+    flags = 0x8180 | (0x0200 if tc else 0) | rcode
+    out = struct.pack(">HHHHHH", qid, flags, 1, 0 if tc else len(values), 0, 1)
+    out += dnsclient._encode(name) + struct.pack(">HH", 16, 1)
+    if not tc:
+        for v in values:
+            raw = v.encode()
+            out += b"\xc0\x0c" + struct.pack(">HHIH", 16, 1, 60, len(raw) + 1) + bytes([len(raw)]) + raw
+    return out + dnsclient._opt_record()  # an OPT record in the additional section
+
+
+def test_edns0_query_encoding():
+    pkt = dnsclient.build_query("example.com", "TXT", 7)
+    _id, flags, qd, an, ns, ar = struct.unpack(">HHHHHH", pkt[:12])
+    assert (flags, qd, an, ns, ar) == (0x0100, 1, 0, 0, 1)
+    assert pkt.endswith(b"\0" + struct.pack(">HHIH", 41, 4096, 0, 0))
+    assert struct.unpack(">H", dnsclient.build_query("example.com", "TXT", 7, recurse=False)[2:4])[0] == 0
+
+
+def test_parse_skips_opt_record_in_additional_section():
+    msg = _txt_answer(5, "example.com", ["a=1", "b=2"])
+    assert dnsclient.parse(msg) == [("TXT", "a=1"), ("TXT", "b=2")]
+
+
+def test_truncated_udp_then_tcp_with_split_length_prefix(monkeypatch):
+    vals = [f"v{i}=" + "x" * 60 for i in range(30)]
+    seen = {}
+
+    class UdpSock:
+        def __init__(self, *a):
+            pass
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+        def settimeout(self, t):
+            pass
+        def sendto(self, pkt, addr):
+            seen["qid"] = struct.unpack(">H", pkt[:2])[0]
+            seen["udp"] = pkt
+        def recvfrom(self, n):
+            seen["bufsize"] = n
+            return _txt_answer(seen["qid"], "example.com", [], tc=True), ("192.0.2.1", 53)
+
+    class TcpSock:
+        def __init__(self):
+            self.chunks = []
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+        def settimeout(self, t):
+            pass
+        def sendall(self, b):
+            full = _txt_answer(seen["qid"], "example.com", vals)
+            framed = struct.pack(">H", len(full)) + full
+            # the 2-byte length arrives split, then the body in pieces
+            self.chunks = [framed[:1], framed[1:2], framed[2:50], framed[50:700], framed[700:]]
+        def recv(self, n):
+            c = self.chunks.pop(0) if self.chunks else b""
+            if len(c) > n:
+                self.chunks.insert(0, c[n:])
+            return c[:n]
+
+    monkeypatch.setattr(dnsclient.socket, "socket", UdpSock)
+    monkeypatch.setattr(dnsclient.socket, "create_connection", lambda *a, **k: TcpSock())
+    got = _real_query_server("192.0.2.1", "example.com", "TXT")
+    assert got == vals and seen["bufsize"] >= 4096
+    assert seen["udp"].count(struct.pack(">HHIH", 41, 4096, 0, 0)) == 1
+
+
+_real_query_server = dnsclient.query_server
+
+
+def _fake_dns(monkeypatch, local, direct, ns=("ns1.example.net",), hosts=None):
+    """local: values from this server's resolver; direct: {server ip: values}; ns hosts resolve via `hosts`."""
+    monkeypatch.setattr(dnsclient, "query", lambda name, rt, timeout=3.0: list(ns) if rt == "NS" else list(local))
+    monkeypatch.setattr(dnsclient, "query_server",
+                        lambda srv, name, rt, timeout=3.0, recurse=True: direct.get(srv))
+    hosts = hosts or {"ns1.example.net": ["8.8.4.4"]}
+    orig = guard.resolve_public_sync
+
+    def resolve(host):
+        if host in hosts:
+            return [guard.check_ip(a) for a in hosts[host]]
+        return orig(host)
+
+    monkeypatch.setattr(guard, "resolve_public_sync", resolve)
+    monkeypatch.setattr(service, "_http_proof", lambda d, t: _async(False))
+
+
+TOK = "abcd" + "0" * 28
+
+
+def test_authoritative_nameserver_finds_record_the_local_resolver_omits(monkeypatch):
+    big = [f"v{i}=" + "y" * 50 for i in range(24)]
+    _fake_dns(monkeypatch, big, {"8.8.4.4": big + [f"sentrigis-verification={TOK}"]})
+    assert service.check_domain_proof("example.com", TOK)[0] == "dns"
+
+
+def test_public_resolver_alone_is_enough(monkeypatch):
+    _fake_dns(monkeypatch, ["x=1"], {"1.1.1.1": [f"sentrigis-verification={TOK}"], "9.9.9.9": None})
+    assert service.check_domain_proof("example.com", TOK)[0] == "dns"
+
+
+def test_wrong_token_message_masks_the_other_token(monkeypatch):
+    other = "ffee" + "1" * 28
+    _fake_dns(monkeypatch, [], {"1.1.1.1": [f"sentrigis-verification={other}"]})
+    method, msg = service.check_domain_proof("example.com", TOK)
+    assert method is None and "different" in msg and "another Sentrigis organisation" in msg
+    assert "sentrigis-verification=ffee\u2026" in msg and other not in msg and f"sentrigis-verification={TOK}" in msg
+
+
+def test_no_record_message(monkeypatch):
+    _fake_dns(monkeypatch, [], {"1.1.1.1": ["x=1"], "8.8.4.4": []})
+    method, msg = service.check_domain_proof("example.com", TOK)
+    assert method is None and msg.startswith("No Sentrigis verification record was found.")
+    assert f"sentrigis-verification={TOK}" in msg and "_sentrigis.example.com" in msg and "take a while" in msg
+    assert "not found" in msg and len(msg.split(" The file")[0]) <= 255
+
+
+def test_lookup_failure_message(monkeypatch):
+    _fake_dns(monkeypatch, [], {})
+    method, msg = service.check_domain_proof("example.com", TOK)
+    assert method is None and "could not complete the DNS lookups" in msg and "try again later" in msg
+
+
+@pytest.mark.parametrize("bad", ["127.0.0.1", "10.1.2.3"])
+def test_nameservers_on_private_addresses_are_never_queried(monkeypatch, bad):
+    asked = []
+    _fake_dns(monkeypatch, [], {}, hosts={"ns1.example.net": [bad]})
+    monkeypatch.setattr(dnsclient, "query_server",
+                        lambda srv, name, rt, timeout=3.0, recurse=True: asked.append(srv))
+    service.check_domain_proof("example.com", TOK)
+    assert bad not in asked and "1.1.1.1" in asked
+
+
+def test_subdomain_walks_up_to_the_zone_apex_nameservers(monkeypatch):
+    zones = []
+
+    def q(name, rt, timeout=3.0):
+        if rt == "NS":
+            zones.append(name)
+            return ["ns1.example.net"] if name == "example.com" else []
+        return []
+
+    _fake_dns(monkeypatch, [], {"8.8.4.4": [f"sentrigis-verification={TOK}"]})
+    monkeypatch.setattr(dnsclient, "query", q)
+    assert service._nameserver_ips("sub.example.com", time.monotonic() + 5) == ["8.8.4.4"]
+    assert zones == ["sub.example.com", "example.com"]
