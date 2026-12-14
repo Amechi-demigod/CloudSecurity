@@ -23,6 +23,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -47,6 +48,10 @@ Usage:
   cnapp-agent enroll --server URL (--token TOKEN | --token-stdin) [--insecure-dev] [--ca-file PEM]
   cnapp-agent configure --server URL (--token TOKEN | --token-stdin) [--ca-file PEM | --ca-b64 B64]
   cnapp-agent configure --from-file enroll.json   (the MSI also passes --preset)
+  cnapp-agent configure ... --reenroll            an already enrolled device normally keeps its enrollment; with
+                                      --reenroll (MSI: CNAPP_REENROLL=1) a different server replaces it on the
+                                      next service start (new identity; the old credential is removed after
+                                      the new enrollment succeeded)
   cnapp-agent configure --allow-wipe=1|0          opt this device in to / out of remote wipe (Windows; MSI
                                       property CNAPP_ALLOW_WIPE). Stored in the protected local policy;
                                       the CNAPP server cannot change it
@@ -216,6 +221,9 @@ func cmdConfigure(args []string) error {
 	preset := fs.String("preset", "", "MSI property CNAPP_PRESET (set by a pre-configured download; used by the MSI)")
 	allowWipe := fs.String("allow-wipe", "", "1 or 0: opt this device in to / out of remote wipe (MSI property "+
 		"CNAPP_ALLOW_WIPE; empty = keep the current setting)")
+	var reenroll boolish
+	fs.Var(&reenroll, "reenroll", "move an already enrolled device to this (different) server: it gets a new identity there "+
+		"on the next service start and the old credential is removed once that succeeds (MSI property CNAPP_REENROLL=1)")
 	_ = fs.Parse(args)
 	quietLogs()
 	p := state.Resolve(*home)
@@ -277,14 +285,59 @@ func cmdConfigure(args []string) error {
 		}
 	}
 	if st, err := state.Load(p); err == nil {
-		fmt.Printf("Already enrolled as device %s with %s: enrollment config not written "+
-			"(use `cnapp-agent enroll` to re-enroll).\n", st.DeviceID, st.ServerURL)
-		return nil
+		return configureEnrolled(p, st, cfg, bool(reenroll))
 	}
 	if err := state.SaveEnrollConfig(p, cfg); err != nil {
 		return err
 	}
 	fmt.Printf("Enrollment config for %s saved to %s; the service enrolls with it on start.\n", cfg.ServerURL, p.EnrollFile())
+	return nil
+}
+
+// boolish is a bool flag that also accepts an empty value (an unset MSI
+// property: --reenroll="") as false.
+type boolish bool
+
+func (b *boolish) String() string   { return strconv.FormatBool(bool(*b)) }
+func (b *boolish) IsBoolFlag() bool { return true }
+func (b *boolish) Set(v string) error {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "", "0", "false", "no":
+		*b = false
+	case "1", "true", "yes":
+		*b = true
+	default:
+		return fmt.Errorf("%q is not 1, 0, true or false", v)
+	}
+	return nil
+}
+
+// configureEnrolled handles `configure` on a device that is already enrolled.
+// It never fails the installer: a kept enrollment is explained, not an error.
+func configureEnrolled(p state.Paths, st *state.State, cfg *state.EnrollConfig, reenroll bool) error {
+	// The installer log gets the message on stdout; the agent log gets it too.
+	_, _ = logx.Setup(p.LogFile(), false, slog.LevelInfo)
+	defer quietLogs()
+	if state.SameServer(cfg.ServerURL, st.ServerURL) {
+		fmt.Printf("Already enrolled as device %s with %s: enrollment config not written "+
+			"(use `cnapp-agent enroll` to re-enroll).\n", st.DeviceID, st.ServerURL)
+		return nil
+	}
+	if !reenroll && !cfg.Reenroll {
+		fmt.Println(agent.NoteIgnoredEnrollment(p, st, cfg.ServerURL))
+		fmt.Println("Or install again with --reenroll (MSI: CNAPP_REENROLL=1; MDM: configure --from-file enroll.json --reenroll).")
+		return nil
+	}
+	cfg.Reenroll = true
+	if err := state.SaveEnrollConfig(p, cfg); err != nil {
+		return err
+	}
+	state.ClearIgnored(p)
+	msg := fmt.Sprintf("Re-enroll requested: this device is enrolled with %s (device %s); the service moves it to %s "+
+		"the next time it starts (new device identity there; the old credential is removed only after that succeeds).",
+		st.ServerURL, st.DeviceID, cfg.ServerURL)
+	slog.Info(msg)
+	fmt.Println(msg)
 	return nil
 }
 
@@ -415,6 +468,12 @@ func cmdStatus(args []string) error {
 	out := map[string]any{"enrolled": true, "agent_version": version.Version, "state_file": p.StateFile(), "log_file": p.LogFile(),
 		"state": st.Redacted(), "update": update.LoadFile(p), "policy": policy,
 		"lost_mode": lostmode.New(p, nil).Status(), "signin": signin.New(p).Status()}
+	if ig := state.LoadIgnored(p); ig != nil {
+		out["last_ignored_enrollment"] = ig // the server it was for, when and why; never a token
+	}
+	if st.ServerCompat != nil {
+		out["server_compat"] = st.ServerCompat // the server is older than this agent
+	}
 	b, _ := json.MarshalIndent(out, "", "  ")
 	fmt.Println(string(b))
 	return nil
@@ -449,7 +508,7 @@ func enrolledAgent(ctx context.Context, home string) (*agent.Agent, error) {
 	st, err := state.Load(p)
 	switch {
 	case err == nil:
-		agent.DiscardEnrollConfig(p, st)
+		agent.ApplyEnrollConfig(ctx, p, st)
 	case errors.Is(err, state.ErrNotEnrolled):
 		if err := agent.AutoEnroll(ctx, p); err != nil {
 			return nil, err

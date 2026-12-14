@@ -6,6 +6,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
+from ..agent_payload import AgentPayload
+
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
 Hhmm = Annotated[str, StringConstraints(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")]
 Id32 = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
@@ -17,9 +19,9 @@ def clean(s: str | None, n: int) -> str:
     return _CTRL.sub("", s or "").strip()[:n]
 
 
-class Lenient(BaseModel):
+class Lenient(AgentPayload):
     """Collector payloads: unknown keys are ignored (a newer collector must not break an older server)."""
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(str_strip_whitespace=False)
 
 
 # ----------------------------------------------------------------------------- console

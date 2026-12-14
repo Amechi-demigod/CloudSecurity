@@ -14,6 +14,7 @@ from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import JSONResponse, RedirectResponse
 
 from . import auth, config, db, locks, logging_setup, modules, remote_hub, tenancy
+from .agent_payload import AgentVersionMiddleware
 from .api import agent as agent_api
 from .api import agent_update_auto as agent_update_auto_api
 from .api import agent_updates as agent_updates_api
@@ -250,6 +251,7 @@ def create_app() -> FastAPI:
                                     "/api/scripts/bundles": max(s.device_script_max_bundle_bytes, s.max_request_bytes),
                                     # sensor package inventory (a few thousand packages per host)
                                     "/api/runtime/packages": max(8 * 1024 * 1024, s.max_request_bytes)})
+    app.add_middleware(AgentVersionMiddleware)
     app.add_middleware(SecurityHeadersMiddleware, hsts_max_age=s.hsts_max_age if s.is_production else 0)
 
     # Public: health probe, login, sensor ingest (own bearer-token auth) and the

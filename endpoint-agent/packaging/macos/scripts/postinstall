@@ -10,6 +10,11 @@
 #       sudo /usr/local/cnapp-agent/bin/cnapp-agent configure --server https://... --token-stdin
 #     (e.g. from an MDM script) or `cnapp-agent enroll`.
 # An already enrolled Mac is never re-enrolled (upgrades keep the device identity).
+# When this package is for a different server than the one the Mac is enrolled with,
+# `configure` prints "This device is already enrolled with ... was NOT applied ..." (see
+# /var/log/install.log and the agent log) and `cnapp-agent status` shows
+# last_ignored_enrollment. A pkg cannot take properties: to move such a Mac, run from MDM / a script
+#   sudo /usr/local/cnapp-agent/bin/cnapp-agent configure --from-file enroll.json --reenroll
 bin=/usr/local/cnapp-agent/bin/cnapp-agent
 here="$(cd "$(dirname "$0")" && pwd)"
 seed=/var/root/.cnapp-enroll

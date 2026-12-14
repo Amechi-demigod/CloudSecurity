@@ -187,12 +187,34 @@ func (a *Agent) CheckIn(ctx context.Context) error {
 	a.noteServerTime(resp.ServerTime)
 	a.mu.Lock()
 	a.st.LastCheckIn = time.Now().UTC()
+	a.noteServerCompat(resp.StrippedFields)
 	err = a.save()
 	a.mu.Unlock()
 	a.afterCheckIn(ctx, resp.Update)
 	slog.Info("check-in complete", "duration", time.Since(start).Round(time.Millisecond), "issues", resp.Issues,
 		"pending_commands", resp.PendingCommands, "collector_errors", len(r.Errors))
 	return err
+}
+
+// noteServerCompat records (and logs) that the server is older than this
+// agent and rejected optional check-in fields; it clears the note once a
+// check-in goes through complete. The caller holds a.mu.
+func (a *Agent) noteServerCompat(omitted []string) {
+	if len(omitted) == 0 {
+		if a.st.ServerCompat != nil {
+			slog.Info("server accepts every check-in field again")
+			a.st.ServerCompat = nil
+		}
+		return
+	}
+	now := time.Now().UTC()
+	since := now
+	if a.st.ServerCompat != nil {
+		since = a.st.ServerCompat.Since
+	}
+	note := client.StrippedNote(omitted)
+	a.st.ServerCompat = &state.ServerCompat{OmittedFields: omitted, Since: since, LastSeen: now, Note: note}
+	slog.Warn(note, "server", a.st.ServerURL)
 }
 
 // PollCommands fetches pending commands and executes them (at most once each).

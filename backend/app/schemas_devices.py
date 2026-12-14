@@ -8,6 +8,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
+from .agent_payload import AgentPayload
 from .schemas import ORM, UTCDateTime
 
 # Commands an agent can be asked to run, and the minimum role to queue each.
@@ -62,10 +63,9 @@ CheckName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,39}$")]
 MAX_DATA_JSON = 16 * 1024  # bytes of free-form data per posture check
 
 
-class Strict(BaseModel):
-    """Agent input: unknown fields are rejected, strings are not coerced."""
-
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+class Strict(AgentPayload):
+    """Agent input (enroll, check-in, command results). Unknown fields are ignored, not rejected, so a
+    newer agent never breaks against an older server (app/agent_payload.py)."""
 
 
 # ----------------------------------------------------------------------------- agent API

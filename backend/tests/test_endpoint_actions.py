@@ -193,9 +193,9 @@ def test_disable_then_restore_round_trip(admin):
     # Restored since: no fallback any more.
     r = queue(admin, dev, "manage_service", {"service": "WSearch", "action": "restore"})
     assert "restore_to" not in r.json()["params"]
-    # Unknown result_data keys are rejected.
+    # Unknown result_data keys (a newer agent's) are ignored, not rejected.
     (cmd,) = poll(agent)
-    assert result(agent, cmd, result_data={"service": "WSearch", "evil": 1}).status_code == 422
+    assert result(agent, cmd, result_data={"service": "WSearch", "evil": 1}).status_code == 204
     assert "device_command_created" in audit_actions() and "endpoint_action_succeeded" in audit_actions()
 
 

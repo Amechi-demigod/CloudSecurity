@@ -146,14 +146,14 @@ def test_failing_linux_checks_raise_issues(admin):
     assert admin.get(f"/api/devices/{dev2}").json()["issues"] == []
 
 
-def test_unknown_posture_field_is_still_rejected(admin):
+def test_unknown_software_field_is_ignored(admin):
     token = new_token(admin)
     agent = agent_client(admin.app)
     r = enroll(agent, token, machine_id="f" * 64, os_family="linux", hostname="x")
     agent.headers["Authorization"] = f"Bearer {r.json()['device_secret']}"
     body = linux_checkin(hostname="x")
-    body["software"][0]["surprise"] = "1"
-    assert agent.post("/api/agent/checkin", json=body).status_code == 422
+    body["software"][0]["surprise"] = "1"  # a newer agent's field: ignored, the check-in still lands
+    assert agent.post("/api/agent/checkin", json=body).status_code == 200
 
 
 # --------------------------------------------------------------------------- vulnerability matching (OSV)

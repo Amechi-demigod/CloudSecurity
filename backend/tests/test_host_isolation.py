@@ -331,7 +331,7 @@ def test_isolate_host_result_data_round_trip(admin):
     assert cmds[0]["result_data"]["local_admins"] == ["Administrator", "jdoe"]
 
 
-def test_restore_host_rejects_unexpected_result_data(admin):
+def test_restore_host_ignores_unexpected_result_data(admin):
     agent, dev = enrolled(admin)
     admin.post(f"/api/devices/{dev}/commands", json={"type": "isolate_host", "reason": "test"})
     (cmd,) = poll(agent)
@@ -340,7 +340,7 @@ def test_restore_host_rejects_unexpected_result_data(admin):
     admin.post(f"/api/devices/{dev}/commands", json={"type": "restore_host", "reason": "test"})
     (cmd,) = poll(agent)
     r = result(agent, cmd, status="succeeded", output="restored", result_data={"unexpected": "nope"})
-    assert r.status_code == 422, r.text
+    assert r.status_code == 204, r.text  # a newer agent's field: ignored, not stored
 
 
 def test_other_command_types_reject_result_data(admin):

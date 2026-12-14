@@ -98,7 +98,6 @@ def test_failed_search_keeps_the_last_list(empty_client, device):
 
 
 @pytest.mark.parametrize("mutate", [
-    lambda b: b.update(unexpected=1),
     lambda b: b["updates"][0].update(kb_ids=["5044284"]),
     lambda b: b["updates"][0].update(cve_ids=["CVE-2026-1;rm"]),
     lambda b: b["updates"][0].update(classification="malware"),
