@@ -194,3 +194,23 @@ def empty_client(monkeypatch):
         yield c
     monkeypatch.setenv("SIMULATION_MODE", "true")
     config.reload_settings()
+
+
+@pytest.fixture(autouse=True)
+def _no_real_dns(monkeypatch):
+    """Tests never send DNS traffic. `dnsclient._exchange` is the one place packets leave the machine (the TXT lookups
+    also ask the public resolvers 1.1.1.1 / 9.9.9.9 in parallel): unless a test has replaced the socket layer with a
+    fake, or the server is on this machine, the exchange fails at once like an unreachable network, instead of waiting
+    out a real timeout in CI."""
+    import socket
+
+    from app.external import dnsclient
+
+    real_exchange, real_socket = dnsclient._exchange, socket.socket
+
+    def guarded(server, pkt, qid, timeout):
+        if dnsclient.socket.socket is real_socket and not str(server).startswith("127."):
+            raise OSError("real DNS is blocked in tests")
+        return real_exchange(server, pkt, qid, timeout)
+
+    monkeypatch.setattr(dnsclient, "_exchange", guarded)

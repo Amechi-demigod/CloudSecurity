@@ -34,9 +34,7 @@ def fake_dns(monkeypatch, records: dict[str, list[str]] | None, ns=("ns1.example
     monkeypatch.setattr(dnsclient, "query", query)
     monkeypatch.setattr(dnsclient, "query_server", query_server)
     monkeypatch.setattr(service, "_http_proof", lambda d, t: _async(False))
-    orig = guard.resolve_public_sync
-    monkeypatch.setattr(guard, "resolve_public_sync",
-                        lambda host: ["8.8.4.4"] if host.endswith("example.net") else orig(host))
+    monkeypatch.setattr(guard, "resolve_public_sync", lambda host: ["8.8.4.4"])  # no nameserver lookup leaves the machine
 
 
 def make_target(**kw) -> str:
