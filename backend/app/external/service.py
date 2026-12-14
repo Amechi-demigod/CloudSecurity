@@ -41,7 +41,7 @@ from ..models import (
 )
 from ..notifications import external_source
 from ..services import risk_overrides, vuln_sla
-from . import catalog, cve, dnsclient, engine, guard, rules
+from . import catalog, cve, dnsclient, dnsproviders, engine, guard, rules
 from .net import Net
 
 log = logging.getLogger(__name__)
@@ -155,15 +155,21 @@ def parent_verified(db: Session, name: str) -> str | None:
     return None
 
 
-def add_target(db: Session, raw: str, actor: User, ip: str | None) -> ExternalTarget:
+VERIFY_WINDOW = timedelta(hours=48)  # how long an unverified domain is re-checked automatically
+VERIFY_INTERVAL = timedelta(seconds=60)  # ... and how often
+
+
+def add_target(db: Session, raw: str, actor: User, ip: str | None, scan_on_verify: bool = False) -> ExternalTarget:
     kind, value = parse_target(raw)
     if db.scalar(select(ExternalTarget).where(ExternalTarget.value == value)) is not None:
         raise ExternalError("this target is already added", 409)
     if (db.scalar(select(func.count()).select_from(ExternalTarget)) or 0) >= config.settings.external_max_targets:
         raise ExternalError(f"an organisation can have at most {config.settings.external_max_targets} targets", 409)
-    t = ExternalTarget(kind=kind, value=value, token=secrets.token_hex(16), created_by=actor.email)
+    t = ExternalTarget(kind=kind, value=value, token=secrets.token_hex(16), created_by=actor.email,
+                       scan_on_verify=bool(scan_on_verify))
     db.add(t)
     if kind == "domain":
+        t.verify_until = utcnow() + VERIFY_WINDOW
         parent = parent_verified(db, value)
         if parent:
             t.verified_method, t.verified_at, t.verified_detail = "parent", utcnow(), f"subdomain of verified {parent}"
@@ -197,8 +203,9 @@ def _zone_names(domain: str) -> list[str]:
     return [".".join(labels[i:]) for i in range(len(labels) - 1)]  # never a bare TLD
 
 
-def _nameserver_ips(domain: str, deadline: float) -> list[str]:
-    """Checked public addresses of the domain's nameservers (the zone apex's when the domain has none)."""
+def _nameserver_info(domain: str, deadline: float) -> tuple[list[str], list[str]]:
+    """(NS hostnames, checked public addresses of those nameservers) of the domain's zone: the domain's own NS
+    records, else the nearest parent zone's. Nothing is returned for a bare TLD."""
     for zone in _zone_names(domain):
         if time.monotonic() > deadline:
             break
@@ -211,82 +218,125 @@ def _nameserver_ips(domain: str, deadline: float) -> list[str]:
                 ips.extend(guard.resolve_public_sync(host.rstrip("."))[:2])
             except guard.BlockedAddress:
                 log.debug("nameserver %s skipped by the address guard", host)
-        return list(dict.fromkeys(ips))
-    return []
+        return [h.rstrip(".") for h in ns], list(dict.fromkeys(ips))
+    return [], []
 
 
-def _dns_proof_values(domain: str) -> tuple[set[str], bool]:
-    """(every TXT value seen on the domain and _sentrigis.<domain> from every source, whether any source answered).
-    Sources: this server's resolvers, the domain's own nameservers (no recursion) and public resolvers. One stale or
-    truncating resolver cannot hide the record: the answers are unioned."""
+def _nameserver_ips(domain: str, deadline: float) -> list[str]:
+    """Checked public addresses of the domain's nameservers (the zone apex's when the domain has none)."""
+    return _nameserver_info(domain, deadline)[1]
+
+
+class DnsSeen:
+    """What the DNS lookups for one domain returned: TXT values per name, whether any source answered, NS hosts."""
+
+    def __init__(self, by_name: dict[str, set[str]], answered: bool, ns_hosts: list[str]):
+        self.by_name, self.answered, self.ns_hosts = by_name, answered, ns_hosts
+
+    def values(self, *names: str) -> set[str]:
+        return set().union(*(self.by_name.get(n, set()) for n in names))
+
+
+def _wrong_name(domain: str) -> str:
+    """Where the code lands when a provider appends the domain to a name that already ends with it."""
+    return f"_sentrigis.{domain}.{domain}"
+
+
+def _dns_lookup(domain: str) -> DnsSeen:
+    """Every TXT value seen on the domain, _sentrigis.<domain> and the doubled name, from every source (this server's
+    resolvers, the domain's own nameservers without recursion, public resolvers), whether any source answered and the
+    NS hostnames. One stale or truncating resolver cannot hide the record: the answers are unioned."""
     start = time.monotonic()
-    names = (domain, f"_sentrigis.{domain}")
-    values: set[str] = set()
+    names = (domain, f"_sentrigis.{domain}", _wrong_name(domain))
+    values: dict[str, set[str]] = {n: set() for n in names}
     answered = False
     lock = threading.Lock()
     ex = ThreadPoolExecutor(max_workers=16)
 
-    def record(vals: list[str] | None) -> None:
+    def record(name: str, vals: list[str] | None) -> None:
         nonlocal answered
         with lock:
             if vals is not None:
                 answered = True
-                values.update(v.strip().strip('"') for v in vals)
+                values[name].update(v.strip().strip('"') for v in vals)
 
     def local(name: str) -> None:
         got = dnsclient.query(name, "TXT", timeout=3.0)
-        record(got or None)  # an empty local answer is not evidence that the lookup worked
+        record(name, got or None)  # an empty local answer is not evidence that the lookup worked
 
     def direct(server: str, name: str, recurse: bool) -> None:
         try:
-            record(dnsclient.query_server(guard.check_ip(server), name, "TXT", timeout=3.0, recurse=recurse))
+            record(name, dnsclient.query_server(guard.check_ip(server), name, "TXT", timeout=3.0, recurse=recurse))
         except guard.BlockedAddress:
             pass
 
+    ns_hosts: list[str] = []
     try:
-        ns_future = ex.submit(_nameserver_ips, domain, start + DNS_NS_BUDGET)
+        ns_future = ex.submit(_nameserver_info, domain, start + DNS_NS_BUDGET)
         futures = [ex.submit(local, n) for n in names]
         futures += [ex.submit(direct, r, n, True) for r in PUBLIC_RESOLVERS for n in names]
         try:
-            ns_ips = ns_future.result(timeout=max(0.1, start + DNS_NS_BUDGET - time.monotonic()))
+            ns_hosts, ns_ips = ns_future.result(timeout=max(0.1, start + DNS_NS_BUDGET - time.monotonic()))
         except Exception:
-            ns_ips = []
+            ns_hosts, ns_ips = [], []
         futures += [ex.submit(direct, ip, n, False) for ip in ns_ips[:6] for n in names]
         wait(futures, timeout=max(0.1, start + DNS_TOTAL_BUDGET - time.monotonic()))
     finally:
         ex.shutdown(wait=False, cancel_futures=True)
     with lock:
-        return set(values), answered
+        return DnsSeen({k: set(v) for k, v in values.items()}, answered, ns_hosts)
 
 
-def check_domain_proof(domain: str, token: str) -> tuple[str | None, str]:
+class Proof(tuple):
+    """(method, detail) as `check_domain_proof` always returned, plus `.reason` (ok | wrong_code | not_found |
+    no_answer | wrong_name) and `.provider` (the DNS host recognised from the NS records, or None)."""
+
+    reason: str
+    provider: str | None
+
+    def __new__(cls, method: str | None, detail: str, reason: str, provider: str | None = None):
+        self = super().__new__(cls, (method, detail))
+        self.reason, self.provider = reason, provider
+        return self
+
+
+def check_domain_proof(domain: str, token: str) -> Proof:
     """(method, detail) when the ownership proof is found (DNS TXT first, then the well-known file), else
     (None, why not, in words fit for a customer). DNS and HTTP go through the address guard."""
     want = f"{_PROOF_PREFIX}{token}"
     try:
-        seen, answered = _dns_proof_values(domain)
+        seen = _dns_lookup(domain)
     except Exception:
         log.debug("TXT lookups failed for %s", domain, exc_info=True)
-        seen, answered = set(), False
-    if want in seen:
-        return "dns", f"TXT record on {domain} or _sentrigis.{domain}"
+        seen = DnsSeen({}, False, [])
+    provider = dnsproviders.provider_for(seen.ns_hosts)
+    right = seen.values(domain, f"_sentrigis.{domain}")
+    if want in right:
+        return Proof("dns", f"TXT record on {domain} or _sentrigis.{domain}", "ok", provider)
     try:
         if asyncio.run(_http_proof(domain, token)):
-            return "http", f"https://{domain}{PROOF_PATH}"
+            return Proof("http", f"https://{domain}{PROOF_PATH}", "ok", provider)
     except Exception:
         log.debug("HTTP proof failed for %s", domain, exc_info=True)
-    others = sorted(v for v in seen if v.startswith(_PROOF_PREFIX))
-    if others:
+    others = sorted(v for v in right if v.startswith(_PROOF_PREFIX))
+    if want in seen.values(_wrong_name(domain)):
+        reason = "wrong_name"
+        dns = (f"We found the code on {_wrong_name(domain)}. Your provider adds the domain for you, so enter only "
+               "_sentrigis as the name.")
+    elif others:
+        reason = "wrong_code"
         dns = (f"A Sentrigis verification record is present ({_mask(others[0])}) but its value is different. It "
                f"belongs to another Sentrigis organisation or an older attempt. Use this organisation's value: {want}")
-    elif answered:
+    elif seen.answered:
+        reason = "not_found"
         dns = (f"No Sentrigis verification record was found. Add a TXT record named _sentrigis (the full name is "
                f"_sentrigis.{domain}) with the value {want}. DNS changes can take "
                "a while to appear, so try again in a few minutes.")
     else:
+        reason = "no_answer"
         dns = (f"We could not complete the DNS lookups for {domain} (they failed or timed out). Please try again "
                "later.")
-    return None, dns
+    return Proof(None, dns, reason, provider)
 
 
 def _brief(detail: str, limit: int = 255) -> str:
@@ -301,24 +351,74 @@ def _brief(detail: str, limit: int = 255) -> str:
     return out or detail[:limit]
 
 
-def verify_target(db: Session, t: ExternalTarget, actor: User, ip: str | None) -> dict[str, Any]:
+def verify_target(db: Session, t: ExternalTarget, actor: User | None, ip: str | None) -> dict[str, Any]:
     if t.kind != "domain":
         return {"verified": False, "error": "IP addresses and ranges are not verified here: they are scanned when a "
                 "verified domain resolves to them, when they are public IPs of your cloud inventory, or after a "
                 "platform owner approves them"}
-    method, detail = check_domain_proof(t.value, t.token)
-    t.last_check_at = utcnow()
+    return record_check(db, t, check_domain_proof(t.value, t.token), actor, ip)
+
+
+def record_check(db: Session, t: ExternalTarget, proof: tuple, actor: User | None, ip: str | None) -> dict[str, Any]:
+    """Store the outcome of an ownership check (made by a person or by the background job). When the domain is now
+    verified, its subdomain targets are covered and the first scan is queued if the customer asked for one."""
+    method, detail = proof[0], proof[1]
+    now = utcnow()
+    t.last_check_at = now
+    t.last_check_reason = getattr(proof, "reason", None) or ("ok" if method else "not_found")
+    if hasattr(proof, "provider"):
+        t.dns_provider = proof.provider
     if method is None:
         t.last_check_error = _brief(detail)
         audit(db, "external_target_verify_failed", actor=actor, target=f"external_target:{t.value}", ip=ip)
-        return {"verified": False, "error": detail}
-    t.verified_method, t.verified_at, t.verified_detail, t.last_check_error = method, utcnow(), detail, None
+        return {"verified": False, "error": detail, "reason": t.last_check_reason}
+    t.verified_method, t.verified_at, t.verified_detail, t.last_check_error = method, now, detail, None
     for other in list_targets(db):  # subdomain targets are covered by this domain
         if other.kind == "domain" and not other.verified_at and other.value.endswith("." + t.value):
-            other.verified_method, other.verified_at = "parent", utcnow()
+            other.verified_method, other.verified_at = "parent", now
             other.verified_detail = f"subdomain of verified {t.value}"
     audit(db, "external_target_verified", actor=actor, target=f"external_target:{t.value}", ip=ip, method=method)
-    return {"verified": True, "method": method, "detail": detail}
+    return {"verified": True, "method": method, "detail": detail, "reason": "ok"}
+
+
+def check_again(db: Session, t: ExternalTarget, actor: User, ip: str | None) -> dict[str, Any]:
+    """"Check again": restart the 48-hour automatic checking window and check right now."""
+    if t.kind != "domain":
+        raise ExternalError("only domains are checked for a DNS record")
+    if t.verified_at:
+        raise ExternalError("this domain is already verified", 409)
+    t.verify_until = utcnow() + VERIFY_WINDOW
+    audit(db, "external_target_check_again", actor=actor, target=f"external_target:{t.value}", ip=ip)
+    return verify_target(db, t, actor, ip)
+
+
+def queue_first_scan(db: Session, t: ExternalTarget, now: datetime | None = None) -> bool:
+    """Queue the one scan the customer asked for when a target became scannable. Goes through the same path as
+    "Scan now": the per-organisation and global running-scan limits and the target's scan window apply. True when
+    the scan was started; False when it must wait (the caller retries on its next tick) or can never run (the request
+    is dropped, so a scan is never queued twice)."""
+    now = now or utcnow()
+    if not t.scan_on_verify or not t.verified_at:
+        return False
+    if t.kind != "domain" and t.approval_status != "approved" and t.verified_method != "cloud":
+        return False
+    if not in_window(t, now):
+        return False
+    try:
+        scan = create_scan(db, "target", None, only_target=t.id, now=now)
+    except Busy:
+        db.rollback()
+        return False
+    except ExternalError as e:
+        log.info("first scan of %s not started: %s", t.value, e)
+        db.rollback()
+        t = db.get(ExternalTarget, t.id)
+        t.scan_on_verify = False
+        return False
+    t.scan_on_verify = False
+    db.commit()
+    launch(db, scan, only_target=t.id)
+    return True
 
 
 def request_approval(db: Session, t: ExternalTarget, attestation: str, actor: User, ip: str | None) -> None:
@@ -882,13 +982,31 @@ def dispute_out(d: ExternalDispute, f: ExternalFinding | None = None) -> dict[st
     return out
 
 
-def target_out(t: ExternalTarget) -> dict[str, Any]:
+def check_state(t: ExternalTarget, now: datetime | None = None) -> str | None:
+    """Domains only: verified | checking (re-checked every minute) | stopped (the 48 hours ran out)."""
+    if t.kind != "domain":
+        return None
+    if t.verified_at:
+        return "verified"
+    return "checking" if t.verify_until and t.verify_until > (now or utcnow()) else "stopped"
+
+
+def target_out(t: ExternalTarget, now: datetime | None = None) -> dict[str, Any]:
     host = t.value
-    return {"id": t.id, "kind": t.kind, "value": t.value, "verified": bool(t.verified_at),
+    now = now or utcnow()
+    state = check_state(t, now)
+    nxt = None
+    if state == "checking":
+        nxt = max(now, (t.last_check_at + VERIFY_INTERVAL) if t.last_check_at else now)
+    return {"check_state": state, "next_check_at": nxt, "verify_until": t.verify_until if state else None,
+            "last_check_reason": t.last_check_reason if state and state != "verified" else None,
+            "dns_provider": t.dns_provider if state and state != "verified" else None,
+            "scan_on_verify": t.scan_on_verify, "created_by": t.created_by, "server_time": now,
+            "id": t.id, "kind": t.kind, "value": t.value, "verified": bool(t.verified_at),
             "verified_method": t.verified_method, "verified_at": t.verified_at, "verified_detail": t.verified_detail,
             "last_check_at": t.last_check_at, "last_check_error": t.last_check_error,
             "approval_status": t.approval_status, "approval_note": t.approval_note, "attested_by": t.attested_by,
-            "attestation": t.attestation, "default_password_checks": t.default_password_checks,
+            "attestation": t.attestation, "attested_at": t.attested_at, "default_password_checks": t.default_password_checks,
             "consent_by": t.consent_by, "consent_at": t.consent_at, "window_start_hour": t.window_start_hour,
             "window_end_hour": t.window_end_hour, "scan_profile": t.scan_profile, "created_at": t.created_at,
             "proof": ({"txt_name": f"_sentrigis.{host}", "txt_value": f"sentrigis-verification={t.token}",

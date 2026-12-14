@@ -70,6 +70,23 @@ Unverified targets are **never scanned**.
   `https://<domain>/.well-known/sentrigis-verification.txt` containing the token. Subdomains of a verified domain are
   covered. The proof is re-checked at the start of every scan; if it has disappeared the domain is skipped. The HTTP check
   goes through the address guard, so a domain pointing at an internal address cannot be "verified".
+* **Guided add flow**: "Add domains or IPs" opens a three-step panel: **Add** (one box, several entries, each
+  classified as domain, subdomain covered by a domain, or IP), **Prove it's yours** (one block per domain: a TXT record
+  named `_sentrigis` with the value `sentrigis-verification=<token>`, the DNS host named when its NS records match a
+  known provider, and a live status) and **Scan settings** (schedule, window, depth, default passwords, scope and, for
+  IPs, why the customer may scan them). The apex-TXT and file proofs are still accepted by the backend but are no
+  longer offered.
+* **Automatic re-checks**: every minute, for 48 hours after a domain was added (or after "Check again"), the scheduler's
+  verify thread (`app/external/autocheck.py`, same leader lock as the scans, four checks at a time) looks for the record.
+  `last_check_at`, `last_check_reason` and `last_check_error` are stored; after 48 hours the state is `stopped`
+  ("Stopped checking after 2 days"). When the domain is verified, the person who added it (else the organisation's
+  admins) gets an email "<domain> is verified" if platform mail is configured. With `scan_on_verify` one scan of that
+  target is queued through the same path as "Scan now" (running-scan limits and the target's scan window apply; it is
+  retried every minute until it can start, and only once). The check reasons are `wrong_code`, `not_found`,
+  `no_answer` and `wrong_name` (the code was found on `_sentrigis.<domain>.<domain>`: the provider appended the domain
+  twice). API: `check_state`, `next_check_at`, `verify_until`, `last_check_reason`, `dns_provider`, `scan_on_verify`
+  on each target; `POST /targets/{id}/check-again`; `PUT /targets/{id}/scan-on-verify`. Migration
+  `0047_domain_autocheck` (chained after 0044).
 * **IP address or CIDR**: scanned, per address, only if (a) a verified domain resolves to it, (b) it is a public IP of
   the organisation's connected cloud inventory (needs the Cloud module), or (c) a platform owner approved it after the
   customer attested authorisation (the request, the approval and the owner's note are audit-logged in the

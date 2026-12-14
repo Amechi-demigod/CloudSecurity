@@ -25,6 +25,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    false,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -1307,6 +1308,14 @@ class ExternalTarget(TenantMixin, Base):
     scan_profile: Mapped[str] = mapped_column(String(12), default="standard", server_default="standard")
     created_by: Mapped[str | None] = mapped_column(String(320), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    # Automatic ownership re-check (app/external/autocheck.py): an unverified domain is checked every minute until
+    # `verify_until` (48 hours after it was added or "Check again"). `last_check_reason`: ok | wrong_code | not_found
+    # | no_answer | wrong_name. `dns_provider`: the DNS host recognised from the NS records (None when unknown).
+    verify_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_check_reason: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    dns_provider: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    # Start the first scan of this target as soon as it is verified (domain) or approved (IP).
+    scan_on_verify: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
 
 class ExternalSettings(TenantMixin, Base):

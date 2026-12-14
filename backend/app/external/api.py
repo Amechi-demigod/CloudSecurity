@@ -65,6 +65,7 @@ def _finding(db: Session, fid: str) -> ExternalFinding:
 class TargetIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     value: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
+    scan_on_verify: bool = False
 
 
 class ConsentIn(BaseModel):
@@ -82,6 +83,11 @@ class WindowIn(BaseModel):
 class ScanProfileIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     scan_profile: Literal["quick", "standard", "deep"]
+
+
+class ScanOnVerifyIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool
 
 
 class AttestIn(BaseModel):
@@ -152,7 +158,7 @@ def get_targets(db: Session = Depends(get_db)):
 
 @router.post("/targets", status_code=201)
 def post_target(body: TargetIn, request: Request, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
-    t = _guard(lambda: service.add_target(db, body.value, admin, client_ip(request)))
+    t = _guard(lambda: service.add_target(db, body.value, admin, client_ip(request), body.scan_on_verify))
     db.commit()
     return service.target_out(t)
 
@@ -169,6 +175,24 @@ def post_verify(tid: Id, request: Request, admin: User = Depends(require_admin),
     res = service.verify_target(db, t, admin, client_ip(request))
     db.commit()
     return {**res, "target": service.target_out(t)}
+
+
+@router.post("/targets/{tid}/check-again")
+def post_check_again(tid: Id, request: Request, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    """Restart the 48-hour automatic checking of a domain and check it now."""
+    t = _target(db, tid)
+    res = _guard(lambda: service.check_again(db, t, admin, client_ip(request)))
+    db.commit()
+    return {**res, "target": service.target_out(t)}
+
+
+@router.put("/targets/{tid}/scan-on-verify")
+def put_scan_on_verify(tid: Id, body: ScanOnVerifyIn, request: Request, admin: User = Depends(require_admin),
+                       db: Session = Depends(get_db)):
+    t = _target(db, tid)
+    t.scan_on_verify = body.enabled
+    db.commit()
+    return service.target_out(t)
 
 
 @router.post("/targets/{tid}/request-approval")

@@ -12,7 +12,7 @@ from sqlalchemy import select
 from .. import modules, tenancy
 from ..locks import LeaderLock
 from ..models import ExternalScan, ExternalTarget, ReputationRun, utcnow
-from . import service
+from . import autocheck, service
 from .reputation import service as rep_service
 
 log = logging.getLogger(__name__)
@@ -30,7 +30,14 @@ class ExternalScheduler:
         self._rep_launcher = reputation_launcher
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._verify_thread: threading.Thread | None = None
+        self.verify_seconds = 60.0
         self._leader = LeaderLock(self.LOCK_NAME)
+        self._leader_mutex = threading.Lock()
+
+    def _is_leader(self) -> bool:
+        with self._leader_mutex:  # the scan thread and the verify thread share one lock connection
+            return self._leader.held() if self._leader.acquired else self._leader.try_acquire()
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
@@ -38,17 +45,20 @@ class ExternalScheduler:
         self._stop.clear()
         self._thread = threading.Thread(target=self._run, name="external-scheduler", daemon=True)
         self._thread.start()
+        self._verify_thread = threading.Thread(target=self._run_verify, name="external-verify", daemon=True)
+        self._verify_thread.start()
 
     def stop(self) -> None:
         self._stop.set()
-        if self._thread:
-            self._thread.join(timeout=15)
-        if not (self._thread and self._thread.is_alive()):
+        for th in (self._thread, self._verify_thread):
+            if th:
+                th.join(timeout=15)
+        if not any(th and th.is_alive() for th in (self._thread, self._verify_thread)):
             self._leader.release()
 
     def tick(self, now: datetime | None = None) -> list[str]:
         """Start the due scans; returns the organisation ids started."""
-        leader = self._leader.held() if self._leader.acquired else self._leader.try_acquire()
+        leader = self._is_leader()
         now = now or self.clock()
         if not leader or now < self.not_before:
             return []
@@ -79,7 +89,7 @@ class ExternalScheduler:
 
     def tick_reputation(self, now: datetime | None = None) -> list[str]:
         """Start the due reputation runs (same leader, same weekly schedule setting as the scans); returns org ids."""
-        leader = self._leader.held() if self._leader.acquired else self._leader.try_acquire()
+        leader = self._is_leader()
         now = now or self.clock()
         if not leader or now < self.not_before:
             return []
@@ -106,6 +116,21 @@ class ExternalScheduler:
                 db.rollback()
                 log.exception("scheduled reputation run of organisation %s failed", org_id)
         return started
+
+    def tick_verify(self, now: datetime | None = None) -> list[str]:
+        """Re-check the unverified domains (every minute, for 48 hours) and start pending first scans; returns the
+        domains that became verified. Same leader as the scans."""
+        leader = self._is_leader()
+        if not leader:
+            return []
+        return autocheck.run_once(now or self.clock())
+
+    def _run_verify(self) -> None:
+        while not self._stop.wait(self.verify_seconds):
+            try:
+                self.tick_verify()
+            except Exception:
+                log.exception("domain verification tick failed")
 
     def _run(self) -> None:
         while not self._stop.wait(self.tick_seconds):
