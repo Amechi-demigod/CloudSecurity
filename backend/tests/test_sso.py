@@ -296,7 +296,7 @@ def test_token_endpoint_failure(admin, idp):
     {"iss": f"{AUTHORITY}/99999999-2222-3333-4444-555555555555/v2.0"},
     {"iss": "https://sts.windows.net/" + TENANT + "/"},
     {"exp": int(time.time()) - 3600, "iat": int(time.time()) - 7200, "nbf": int(time.time()) - 7200},
-    {"nbf": int(time.time()) + 3600},
+    {"nbf": int(time.time()) + 30 * 86400},  # far ahead: the value is fixed when tests are collected, and a full run can take over an hour
     {"oid": None},
 ], ids=["bad-nonce", "no-nonce", "wrong-tenant", "wrong-audience", "extra-audience", "wrong-azp",
         "wrong-issuer", "v1-issuer", "expired", "not-yet-valid", "no-oid"])
