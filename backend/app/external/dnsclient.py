@@ -6,6 +6,7 @@ from __future__ import annotations
 import random
 import socket
 import struct
+from concurrent.futures import ThreadPoolExecutor
 
 TYPES = {"A": 1, "NS": 2, "CNAME": 5, "MX": 15, "TXT": 16, "AAAA": 28}
 _NAMES = {v: k for k, v in TYPES.items()}
@@ -90,29 +91,85 @@ def parse(msg: bytes) -> list[tuple[str, str]]:
     return out
 
 
-def query(name: str, rtype: str, timeout: float = 3.0) -> list[str]:
-    """Values of the records of `rtype` (empty on NXDOMAIN / no data / failure)."""
+PUBLIC = ("1.1.1.1", "9.9.9.9")
+UDP_SIZE = 4096  # the EDNS0 payload size we advertise (and the buffer we read)
+
+
+def _opt_record() -> bytes:
+    """EDNS0 OPT pseudo-record: root name, type 41, class = UDP payload size, ext-rcode/flags 0, no options."""
+    return b"\0" + struct.pack(">HHIH", 41, UDP_SIZE, 0, 0)
+
+
+def build_query(name: str, rtype: str, qid: int, recurse: bool = True) -> bytes:
+    flags = 0x0100 if recurse else 0x0000
+    return (struct.pack(">HHHHHH", qid, flags, 1, 0, 0, 1) + _encode(name) + struct.pack(">HH", TYPES[rtype], 1)
+            + _opt_record())
+
+
+def _recv_exact(sock: socket.socket, n: int) -> bytes:
+    data = b""
+    while len(data) < n:
+        chunk = sock.recv(n - len(data))
+        if not chunk:
+            raise OSError("connection closed before the full DNS answer arrived")
+        data += chunk
+    return data
+
+
+def _exchange(server: str, pkt: bytes, qid: int, timeout: float) -> bytes:
+    """One question to one server: UDP, then TCP when the answer is truncated. Raises OSError/ValueError."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.settimeout(timeout)
+        s.sendto(pkt, (server, 53))
+        data, _ = s.recvfrom(UDP_SIZE + 512)
+    if len(data) < 12 or struct.unpack(">H", data[:2])[0] != qid:
+        raise ValueError("unexpected DNS answer")
+    if data[2] & 0x02:  # truncated: retry over TCP
+        with socket.create_connection((server, 53), timeout=timeout) as t:
+            t.settimeout(timeout)
+            t.sendall(struct.pack(">H", len(pkt)) + pkt)
+            ln = struct.unpack(">H", _recv_exact(t, 2))[0]
+            data = _recv_exact(t, ln)
+        if len(data) < 12 or struct.unpack(">H", data[:2])[0] != qid:
+            raise ValueError("unexpected DNS answer")
+    return data
+
+
+def query_server(server: str, name: str, rtype: str, timeout: float = 3.0, recurse: bool = True) -> list[str] | None:
+    """Values of `rtype` records from ONE server; None when the server failed (timeout, SERVFAIL, garbage), [] when
+    it answered with no such records. `recurse=False` asks an authoritative server without recursion."""
     qid = random.randrange(65536)
-    pkt = struct.pack(">HHHHHH", qid, 0x0100, 1, 0, 0, 0) + _encode(name) + struct.pack(">HH", TYPES[rtype], 1)
-    for server in resolvers():
-        try:
-            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-                s.settimeout(timeout)
-                s.sendto(pkt, (server, 53))
-                data, _ = s.recvfrom(4096)
-            if struct.unpack(">H", data[:2])[0] != qid:
-                continue
-            if data[2] & 0x02:  # truncated: retry over TCP
-                with socket.create_connection((server, 53), timeout=timeout) as t:
-                    t.sendall(struct.pack(">H", len(pkt)) + pkt)
-                    ln = struct.unpack(">H", t.recv(2))[0]
-                    data = b""
-                    while len(data) < ln:
-                        chunk = t.recv(ln - len(data))
-                        if not chunk:
-                            break
-                        data += chunk
-            return [v for t_, v in parse(data) if t_ == rtype]
-        except (OSError, ValueError, struct.error, IndexError):
-            continue
-    return []
+    try:
+        data = _exchange(server, build_query(name, rtype, qid, recurse), qid, timeout)
+        if data[3] & 0x0F not in (0, 3):  # NOERROR / NXDOMAIN only
+            return None
+        return [v for t_, v in parse(data) if t_ == rtype]
+    except (OSError, ValueError, struct.error, IndexError):
+        return None
+
+
+def query(name: str, rtype: str, timeout: float = 3.0) -> list[str]:
+    """Values of the records of `rtype` (empty on NXDOMAIN / no data / failure). The first local resolver that answers
+    wins, except for TXT: local stub resolvers can drop records from large TXT sets, so the public resolvers are asked
+    too (in parallel, bounded by `timeout`) and the answers are unioned."""
+    pool = None
+    futures = []
+    if rtype == "TXT":
+        pool = ThreadPoolExecutor(max_workers=len(PUBLIC))
+        futures = [pool.submit(query_server, r, name, rtype, timeout) for r in PUBLIC]
+    out: list[str] = []
+    try:
+        for server in resolvers():
+            got = query_server(server, name, rtype, timeout)
+            if got is not None:
+                out = got
+                break
+        for f in futures:
+            try:
+                out = out + [v for v in (f.result(timeout=timeout + 0.5) or []) if v not in out]
+            except Exception:  # a slow or failed public resolver adds nothing
+                out = list(out)
+    finally:
+        if pool:
+            pool.shutdown(wait=False, cancel_futures=True)
+    return out

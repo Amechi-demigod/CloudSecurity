@@ -566,3 +566,19 @@ def test_score_and_grade():
     assert rep.score_of({}) == 100 and rep.grade(100) == "A"
     assert rep.score_of({"high": 1, "medium": 1, "info": 9}) == 77 and rep.grade(77) == "C"
     assert rep.score_of({"critical": 9}) == 0 and rep.grade(0) == "F"
+
+
+def test_spf_found_when_local_resolver_omits_it_but_public_resolver_has_it(monkeypatch):
+    from app.external import dnsclient
+    spf = "v=spf1 include:_spf.example.net -all"
+    monkeypatch.setattr(dnsclient, "resolvers", lambda: ["127.0.0.11"])
+
+    def fake(server, name, rtype, timeout=3.0, recurse=True):
+        if name != DOM or rtype != "TXT":
+            return []
+        return ["other=1"] if server == "127.0.0.11" else [spf, "other=1"]
+
+    monkeypatch.setattr(dnsclient, "query_server", fake)
+    assert spf in dnsclient.query(DOM, "TXT")
+    hits, _snap = email.check(DOM, Dns(dnsclient.query))
+    assert "rep.spf_missing" not in {h.check_id for h in hits}
