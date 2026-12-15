@@ -3,6 +3,7 @@ the DNS provider map and the wrong-name diagnosis. DNS, HTTP and mail are mocked
 from __future__ import annotations
 
 import datetime as dt
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -45,9 +46,13 @@ def make_target(**kw) -> str:
         return t.id
 
 
-def get(tid) -> ExternalTarget:
-    s = db.get_session("default")
-    return s.get(ExternalTarget, tid)
+def get(tid) -> SimpleNamespace:
+    """The target's columns as a plain object. The session is closed here: a session left open keeps its transaction
+    (and its table locks on PostgreSQL) until the garbage collector finds it, and the next test's
+    DROP SCHEMA would then wait for it for ever."""
+    with db.get_session("default") as s:
+        t = s.get(ExternalTarget, tid)
+        return SimpleNamespace(**{c.key: getattr(t, c.key) for c in ExternalTarget.__table__.columns})
 
 
 # ----------------------------------------------------------------------------- provider map
