@@ -153,8 +153,9 @@ def test_enroll_validation(admin):
     agent = agent_client(admin.app)
     bad = {"token": token, "device": {"hostname": "x", "os_family": "solaris"}}
     assert agent.post("/api/agent/enroll", json=bad).status_code == 422
+    # unknown fields from a newer agent are ignored, not rejected (app/agent_payload.py)
     extra = {"token": token, "device": {"hostname": "x", "os_family": "macos", "evil": 1}}
-    assert agent.post("/api/agent/enroll", json=extra).status_code == 422
+    assert agent.post("/api/agent/enroll", json=extra).status_code == 200
 
 
 def test_enroll_rate_limited(admin, monkeypatch):
@@ -223,7 +224,6 @@ def test_device_rate_limited(admin, device, monkeypatch):
     lambda b: b["device"].update(os_family="plan9"),
     lambda b: b["device"].update(hostname=""),
     lambda b: b["device"].update(hostname="h" * 300),
-    lambda b: b["device"].update(unexpected=True),
     lambda b: b["posture"].update(firewall={"status": "maybe"}),
     lambda b: b["posture"].update({"Bad Name": {"status": "pass"}}),
     lambda b: b["posture"].update(firewall={"status": "pass", "data": {"blob": "x" * 20000}}),

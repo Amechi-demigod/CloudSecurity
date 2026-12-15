@@ -186,6 +186,10 @@ function InstallerDownload({ onCreated }: { onCreated: () => void }) {
         Jamf, or double-click it. Each device enrolls itself on first start; no per-device token. Linux servers use the signed
         .deb / .rpm package plus a small enrolment file, installed with Ansible, cloud-init, Puppet or a terminal.
       </p>
+      <p className="mb-3 text-xs text-ink-3">
+        A device that is already enrolled with a different server keeps that enrollment and will not appear here. To move it,
+        enroll it again with <code>cnapp-agent enroll</code>, or install with the re-enroll option.
+      </p>
       <ErrorNote error={infoError} />
       {info?.server_error && (
         <div role="alert" className="mb-3 rounded border border-sev-high/60 bg-sev-high/10 px-3 py-2 text-sm">{info.server_error}</div>

@@ -138,7 +138,7 @@ def test_heartbeat_domain_controller_flag_and_rename_revoke(admin):
     assert r.status_code == 200, r.text
     got = admin.get(f"/api/collectors/{cid}").json()
     assert got["is_domain_controller"] is True and got["run_as_kind"] == "gmsa"
-    assert c.post("/api/collector/heartbeat", json={"facts": {**facts(), "evil": 1}}).status_code == 422
+    assert c.post("/api/collector/heartbeat", json={"facts": {**facts(), "evil": 1}}).status_code == 200
     r = admin.patch(f"/api/collectors/{cid}", json={"name": "Lagos collector"})
     assert r.status_code == 200 and r.json()["name"] == "Lagos collector"
     assert admin.delete(f"/api/collectors/{cid}").status_code == 409  # revoke first

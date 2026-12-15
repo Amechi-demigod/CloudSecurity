@@ -171,7 +171,7 @@ def test_checkin_stores_domain_join_facts(admin, collector):
 
 
 @pytest.mark.parametrize("bad", [{"ad_domain": "corp example"}, {"ad_computer_sid": "not-a-sid"},
-                                 {"entra_device_id": "xyz"}, {"unknown": "x"}, {"ad_domain": "a" * 300}])
+                                 {"entra_device_id": "xyz"}, {"ad_domain": "a" * 300}])
 def test_checkin_rejects_invalid_join_facts(admin, collector, bad):
     agent, _ = collector
     body = windows_checkin()

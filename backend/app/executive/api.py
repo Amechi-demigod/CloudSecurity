@@ -24,6 +24,8 @@ from ..auth import RateLimiter, audit, client_ip, require_admin, require_viewer
 from ..compliance.reports import EMAIL_RE
 from ..db import get_db
 from ..models import Organization, User, utcnow
+from ..reports import build as full_build
+from ..reports import render as full_render
 from . import data, delivery, pdf
 from .models import ExecReportRecipient, ExecReportSubscription
 
@@ -36,6 +38,7 @@ PDF_LIMIT, PDF_WINDOW = 10, 600.0  # per user
 SEND_LIMIT, SEND_WINDOW = 5, 3600.0  # send now, per organisation
 
 Period = Literal["daily", "weekly", "monthly", "quarterly"]
+Version = Literal["summary", "full"]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
 PersonName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
 Title = Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)]
@@ -52,23 +55,29 @@ def _no_controls(v: str | None) -> str | None:
 
 # ----------------------------------------------------------------------------- the report
 @router.get("")
-def preview(period: Period = Query("monthly"), db: Session = Depends(get_db)):
-    """The report as data (the console page renders it)."""
-    return data.build(db, period)
+def preview(period: Period = Query("monthly"), version: Version = Query("summary"), db: Session = Depends(get_db)):
+    """The report as data (the console page renders it). `version=full` is the detailed report (app/reports)."""
+    return full_build.build(db, period) if version == "full" else data.build(db, period)
 
 
 @router.get("/pdf")
-def download(request: Request, period: Period = Query("monthly"), user: User = Depends(require_viewer),
-             db: Session = Depends(get_db)):
+def download(request: Request, period: Period = Query("monthly"), version: Version = Query("summary"),
+             user: User = Depends(require_viewer), db: Session = Depends(get_db)):
     if not pdf_limiter.hit(f"user:{user.id}", PDF_LIMIT, PDF_WINDOW):
         raise HTTPException(429, "too many downloads; try again later", headers={"Retry-After": "60"})
-    report = data.build(db, period)
-    blob = pdf.render(report)
-    audit(db, "exec_report_downloaded", actor=user, ip=client_ip(request), period=period, size_bytes=len(blob))
+    if version == "full":
+        try:
+            blob = full_render.pdf(full_build.build(db, period))
+        except full_render.PdfUnavailable as e:
+            raise HTTPException(503, "The Full report PDF is not available on this server (PDF engine missing)") from e
+    else:
+        blob = pdf.render(data.build(db, period))
+    audit(db, "exec_report_downloaded", actor=user, ip=client_ip(request), period=period, version=version,
+          size_bytes=len(blob))
     db.commit()
+    name = f"executive-report-{'full-' if version == 'full' else ''}{utcnow():%Y%m%d}.pdf"
     return Response(content=blob, media_type="application/pdf", headers={
-        "Content-Disposition": f'attachment; filename="executive-report-{utcnow():%Y%m%d}.pdf"',
-        "Cache-Control": "no-store"})
+        "Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
 
 
 # ----------------------------------------------------------------------------- subscriptions
@@ -80,6 +89,7 @@ class SubscriptionIn(BaseModel):
     frequency: Period = "monthly"
     day: int = Field(1, ge=0, le=28)  # weekly 0 = Monday .. 6; monthly / quarterly 1-28; daily unused
     hour: int = Field(6, ge=0, le=23)
+    version: Version = "summary"  # what is attached for every recipient: the Summary or the Full report
 
     _nc = field_validator("name")(_no_controls)
 
@@ -92,6 +102,7 @@ class SubscriptionUpdate(BaseModel):
     frequency: Period | None = None
     day: int | None = Field(None, ge=0, le=28)
     hour: int | None = Field(None, ge=0, le=23)
+    version: Version | None = None
 
     _nc = field_validator("name")(_no_controls)
 
@@ -113,7 +124,7 @@ def _sub_out(db: Session, s: ExecReportSubscription, admins: dict[str, User] | N
     rows = db.scalars(select(ExecReportRecipient).where(ExecReportRecipient.subscription_id == s.id)
                       .order_by(ExecReportRecipient.created_at))
     return {"id": s.id, "name": s.name, "enabled": s.enabled, "frequency": s.frequency, "day": s.day, "hour": s.hour,
-            "next_run_at": s.next_run_at, "last_run_at": s.last_run_at, "last_status": s.last_status,
+            "version": s.version, "next_run_at": s.next_run_at, "last_run_at": s.last_run_at, "last_status": s.last_status,
             "last_error": s.last_error, "created_by": s.created_by, "updated_at": s.updated_at,
             "recipients": [_recipient_out(r, admins) for r in rows]}
 
@@ -150,12 +161,13 @@ def create_subscription(body: SubscriptionIn, request: Request, admin: User = De
     _validate_slot(body.frequency, body.day)
     now = utcnow()
     s = ExecReportSubscription(name=body.name, enabled=body.enabled, frequency=body.frequency, day=body.day,
-                               hour=body.hour, created_by=admin.email, created_at=now, updated_by=admin.email,
+                               hour=body.hour, version=body.version, created_by=admin.email, created_at=now,
+                               updated_by=admin.email,
                                updated_at=now, next_run_at=delivery.next_run(body.frequency, body.day, body.hour, now))
     db.add(s)
     db.flush()
     audit(db, "exec_report_subscription_created", actor=admin, target=f"exec-report:{s.id}", ip=client_ip(request),
-          name=s.name, frequency=s.frequency)
+          name=s.name, frequency=s.frequency, version=s.version)
     db.commit()
     return _sub_out(db, s)
 

@@ -24,6 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import config
+from ..agent_payload import AgentPayload
 from ..auth import audit, client_ip, require_admin, require_installation_admin, require_viewer
 from ..db import get_db
 from ..models import AgentRelease, AgentUpdateEvent, AgentUpdateRing, Device, User, utcnow
@@ -95,8 +96,7 @@ def release_artifact(release_id: str = Id32(), goos: str = Path(pattern="^(windo
         "Cache-Control": "no-store"})
 
 
-class StatusIn(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+class StatusIn(AgentPayload):
 
     release_id: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")] | None = None
     from_version: Annotated[str, StringConstraints(max_length=64)] = ""
