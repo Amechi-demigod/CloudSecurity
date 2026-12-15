@@ -21,6 +21,7 @@ email the PDF on a schedule.
 - [Scope filters](#scope-filters)
 - [Trend](#trend)
 - [Exports](#exports)
+- [PDF report](#pdf-report)
 - [Scheduled reports](#scheduled-reports)
 - [Security model](#security-model)
 - [API reference](#api-reference)
@@ -143,15 +144,70 @@ The trend chart shows the score and automated coverage for the last 90 days.
 * **Export CSV**: one row per control and check (control, paraphrased title,
   status, coverage, check, check status, failing / evaluated counts), with the
   disclaimer and scope on the first lines. Spreadsheet formulas are neutralised.
-* **PDF report**: the server-generated PDF (the same one scheduled emails
-  attach): cover with the disclaimer, then per framework the summary and every
-  control with its status and evidence, failing checks with up to 5 failing
-  objects each. Dependency-free writer (`backend/app/compliance/pdf.py`,
-  standard PDF fonts, A4).
-* **Export PDF**: prints the page (or saves it as PDF) like the dashboards.
+* **Download PDF**: the server-generated report (the same one scheduled emails attach), built by the
+  report engine shared with the Executive report. See [PDF report](#pdf-report).
 
 Exports are audited (`compliance_report_exported`). PDF exports are limited to
 10 per user per 10 minutes.
+
+## PDF report
+
+`GET /api/compliance/report.pdf?frameworks=cis,iso27001-2022[&account=|&device_group=][&period=weekly|monthly|quarterly]`
+and the scheduled emails build the PDF with the report engine of the Full executive report
+(`backend/app/reports/`: HTML templates rendered by WeasyPrint, Figtree fonts, the same page header, footer and
+colours; data assembly in `reports/compliance.py`). The old control-table writer is no longer used for it.
+Without WeasyPrint's system libraries (pango) the download answers 503 and a scheduled send records "the PDF
+engine is not available on this server".
+
+Pages, in order:
+
+1. **Cover**: organisation, framework(s), scope (whole organisation, one cloud account or one device group),
+   period, data-as-of time and report ID (`SG-CR-<date>-<org>`).
+2. **Summary by framework**: score now; the score at the last report and the change (see below); passed, passed
+   also needing a document from you, failed, not tested (no data) and manual-only counts ("Passed automatically" means every mapped check passes and the mapping covers the whole control, which only some CIS controls do; the others reach "Passed, also needs a document from you", which counts as passed in the score); a score line over time once
+   two daily snapshots exist.
+3. Per framework, **failed controls** grouped by cause: by the Executive report's theme when one of the failed
+   checks belongs to one (storage anyone can read, databases reachable from the internet, too many people can
+   change everything, software past end of support, ...), otherwise by the framework's own control family. Each
+   control shows its ID and short title, why it failed (the failed checks in one sentence each), the affected
+   systems by name, the owner, the fix-by date and what changed since the last report.
+4. Per framework, **evidence**: one compact row per tested control (result, number of checks, failures, the first
+   check titles), then one line per control that could not be tested (no data) and the manual-only controls by ID.
+   Then, once for the whole report, the **check register** (every check once with its result and source; checks that
+   name a problem read "Found on 3 of 12" / "Not found (4 checked)", checks named as a good state read "Pass" /
+   "Failed") and a small **sources table** with the "as of" date of each source.
+5. **Accepted risks and exceptions**: active acceptances (and severity changes) with who set them, the reason and
+   the end date; ones that ended by expiry in the last 90 days are listed and flagged **Expired**.
+6. **Fix plan**: one step per failed check (the same check often fails controls in several frameworks), ordered:
+   overdue, due within 14 days, due later, no date held; then by how many controls the fix closes. Each step names
+   the systems, the owner, the fix-by date and the controls it closes.
+7. **Method, sources and limits**: how results are worked out, the words used, the sources with as-of dates, the
+   frameworks and mapping versions with their notices, and the limits ("automated evidence, not a certification").
+
+Rules the report follows:
+
+* **Score at the last report.** The comparison point is the stored daily compliance snapshot one period earlier
+  (7, 30 or 90 days, `period`; scheduled reports use their own frequency) for the same framework and scope, within
+  2 days. With none, the report says "First report for this framework"; if the control mapping version changed in
+  between it says the scores are not comparable. Snapshots exist for the whole organisation, so a report scoped to
+  one cloud account or device group starts as a first report. Nothing is estimated.
+* **Per control "since last report".** Snapshots hold totals, not controls, so this uses each failing item's own
+  first-seen date against the start of the period ("+3 new", "none new"). It reads "No earlier report to compare
+  with yet" without a comparison snapshot, and "Not tracked for this control yet" for checks whose items carry no
+  first-seen date (device settings, inventory freshness).
+* **Fix-by date.** The earliest date among the control's items (said as "oldest of N" when several fail).
+  Cloud findings and software flaws: the fixed rule in `services/vuln_sla.py` (critical 7 days, high 14, medium 30, low 90;
+  known exploited 14 days) from the first-seen date. Device settings: disk encryption off 14 days, host firewall off 14,
+  screen lock off 30, antivirus signatures out of date 30, from the time Sentrigis **first recorded** the failure
+  (`devices.issue_since`, set at the check-in that first reports it and cleared when the check passes; failures that
+  already existed at the upgrade start their clock at the first check-in after it, so the date can be later than when the
+  failure began). The deadlines are the `DEVICE_FIX_DAYS_*` settings (below). Checks with no rule yet (OS updates grace,
+  devices silent for a week, Secure Boot, antivirus real-time off, Linux hardening, directory and inventory checks)
+  show "Not dated".
+* **Owner** follows the Executive report: a tag (owner, team, ...), the resource group, the device group or the
+  assigned person; "Unassigned" when none exists. For a control with more than 25 failing items it is taken from the
+  first 25 listed.
+* Counts of zero are never printed as clauses; singular and plural are handled (`1 of 1 resource`, `2 of 14 devices`).
 
 ## Scheduled reports
 
@@ -173,6 +229,7 @@ recipients. Up to 10 schedules per organisation, 20 recipients each.
 * **Send now** (admin) sends immediately without moving the schedule; limited
   to 5 per organisation per hour.
 * A PDF over `COMPLIANCE_REPORT_MAX_BYTES` is not sent (narrow the report).
+* Weekly schedules compare with one week earlier, monthly ones with one month earlier.
 
 ## Security model
 
@@ -198,7 +255,7 @@ Session-authenticated, under `/api/compliance`:
 | GET | `/frameworks/{id}?account=&device_group=` (controls, status, checks, failing objects) | viewer |
 | GET | `/frameworks/{id}/trend?days=90` | viewer |
 | GET | `/frameworks/{id}/export.csv` | viewer |
-| GET | `/report.pdf?frameworks=cis,iso27001-2022` | viewer |
+| GET | `/report.pdf?frameworks=cis,iso27001-2022&period=monthly` (503 without the PDF engine) | viewer |
 | GET | `/schedules` | viewer |
 | GET | `/recipients` (active members) | admin |
 | POST | `/schedules` `{name, frameworks, frequency, day, hour, recipients, enabled, account?, device_group?}` | admin |
@@ -212,6 +269,7 @@ Session-authenticated, under `/api/compliance`:
 | `COMPLIANCE_REPORT_MAX_BYTES` | 8388608 | largest PDF emailed (256 KiB - 20 MiB) |
 | `COMPLIANCE_REPORT_WORKER_ENABLED` | true | internal (tests) |
 | `DASHBOARD_SLA_CRITICAL_DAYS` / `DASHBOARD_SLA_HIGH_DAYS` | 7 / 30 | SLA of the `vuln:*_sla` checks |
+| `DEVICE_FIX_DAYS_DISK_ENCRYPTION` / `_FIREWALL` / `_SCREEN_LOCK` / `_AV_SIGNATURES` | 14 / 14 / 30 / 30 | Fix-by deadline in days of a failing device setting in the PDF report (more than 0, at most 3650) |
 
 ## Adding a framework
 

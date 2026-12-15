@@ -223,6 +223,13 @@ class Settings:
     # finding resolved within this many days of first being seen meets its SLA.
     dashboard_sla_critical_days: float = field(default_factory=lambda: _checked_float("DASHBOARD_SLA_CRITICAL_DAYS", 7.0))
     dashboard_sla_high_days: float = field(default_factory=lambda: _checked_float("DASHBOARD_SLA_HIGH_DAYS", 30.0))
+    # Fix-by deadlines (days) for device settings that fail, counted from when Sentrigis first recorded the failure
+    # (services/vuln_sla.py DEVICE_FIX_SETTINGS; compliance report fix plan).
+    device_fix_days_disk_encryption: float = field(
+        default_factory=lambda: _checked_float("DEVICE_FIX_DAYS_DISK_ENCRYPTION", 14.0))
+    device_fix_days_firewall: float = field(default_factory=lambda: _checked_float("DEVICE_FIX_DAYS_FIREWALL", 14.0))
+    device_fix_days_screen_lock: float = field(default_factory=lambda: _checked_float("DEVICE_FIX_DAYS_SCREEN_LOCK", 30.0))
+    device_fix_days_av_signatures: float = field(default_factory=lambda: _checked_float("DEVICE_FIX_DAYS_AV_SIGNATURES", 30.0))
     # Internal: run the (leader-elected) daily dashboard snapshot thread in this
     # process. Tests turn it off and drive the job explicitly.
     dashboard_snapshot_worker_enabled: bool = field(
@@ -827,7 +834,11 @@ class Settings:
         if not 0 <= self.scan_startup_delay_seconds <= MAX_STARTUP_DELAY_SECONDS:
             problems.append(f"SCAN_STARTUP_DELAY_SECONDS must be between 0 and {MAX_STARTUP_DELAY_SECONDS}")
         for name, value in (("DASHBOARD_SLA_CRITICAL_DAYS", self.dashboard_sla_critical_days),
-                            ("DASHBOARD_SLA_HIGH_DAYS", self.dashboard_sla_high_days)):
+                            ("DASHBOARD_SLA_HIGH_DAYS", self.dashboard_sla_high_days),
+                            ("DEVICE_FIX_DAYS_DISK_ENCRYPTION", self.device_fix_days_disk_encryption),
+                            ("DEVICE_FIX_DAYS_FIREWALL", self.device_fix_days_firewall),
+                            ("DEVICE_FIX_DAYS_SCREEN_LOCK", self.device_fix_days_screen_lock),
+                            ("DEVICE_FIX_DAYS_AV_SIGNATURES", self.device_fix_days_av_signatures)):
             if not 0 < value <= 3650:
                 problems.append(f"{name} must be more than 0 and at most 3650 days")
         return problems

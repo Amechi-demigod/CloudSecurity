@@ -1,0 +1,20 @@
+{# Pieces shared by the compliance and Overview reports (the Full executive report keeps its own copy). #}
+{% macro cover(eyebrow, lines, org, desc, pills, meta, foot, brand) -%}
+<section class="cover" id="sec-cover">
+  <div class="brand"><svg width="30" height="34" viewBox="0 0 30 34" fill="none"><path d="M15 1 28 6v10c0 8-5.6 14.2-13 17C7.6 30.2 2 24 2 16V6l13-5Z" stroke="#7fa2ff" stroke-width="2.4"/><path d="M15 9v15M9 14h12" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"/></svg>{{ brand }}</div>
+  <div class="mid">
+    <div class="eyebrow">{{ eyebrow }}</div>
+    <h1>{% for l in lines %}{{ l }}{% if not loop.last %}<br>{% endif %}{% endfor %}</h1>
+    <div class="org">{{ org }}</div>
+    <p class="desc">{{ desc }}</p>
+    <div class="pills">{% for p in pills %}<span class="pill {{ p.cls }}">{{ p.text }}</span>{% endfor %}</div>
+  </div>
+  <div class="meta"><table><tr>{% for m in meta %}<td><div class="k">{{ m[0] }}</div><div class="v{{ ' nw' if m|length > 2 }}">{{ m[1] }}</div></td>{% endfor %}</tr></table></div>
+  <div class="foot">{{ foot }}</div>
+</section>
+{%- endmacro %}
+{% macro cellhtml(c) -%}
+<span class="{{ 'mono ' if c.mono }}{{ 'b ' if c.bold }}{{ 'tone-' ~ c.tone if c.tone }}">{{ c.text }}</span>{% if c.sub %}<br><span class="sub{{ ' mono' if c.mono }}">{{ c.sub }}</span>{% endif %}
+{%- endmacro %}
+{% macro sevpill(sev) -%}{% if sev %}<span class="pill sev-{{ sev }}">{{ sev|capitalize }}</span>{% endif %}{%- endmacro %}
+{% macro owner_cell(o, note=none) -%}{{ o.name }}{% if o.source %}<br><span class="sub">from {{ o.source }}{% if note %} ({{ note }}){% endif %}</span>{% endif %}{%- endmacro %}

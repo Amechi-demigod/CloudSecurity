@@ -8,7 +8,7 @@ external_targets gains:
 * scan_on_verify: queue one scan as soon as the target is verified (or approved).
 
 Revision ID: 0047_domain_autocheck
-Revises: 0044_scanner_batch1
+Revises: 0046_device_issue_since
 Create Date: 2026-12-14 16:00:00.000000
 """
 from __future__ import annotations
@@ -20,7 +20,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = '0047_domain_autocheck'
-down_revision: str | None = '0044_scanner_batch1'
+down_revision: str | None = '0046_device_issue_since'
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
