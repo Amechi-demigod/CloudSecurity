@@ -41,6 +41,57 @@ export interface ExecutiveReport {
   next_steps: string[];
 }
 
+export type ReportVersion = "summary" | "full";
+export const VERSIONS: { value: ReportVersion; label: string }[] = [
+  { value: "summary", label: "Summary" },
+  { value: "full", label: "Full" },
+];
+
+export interface ThemeCell {
+  text: string;
+  sub: string | null;
+  mono: boolean;
+  tone: "bad" | "good" | "warn" | null;
+  bold: boolean;
+}
+
+export interface ReportTheme {
+  id: string;
+  key: string;
+  severity: "critical" | "high" | "medium";
+  title: string;
+  areas: string[];
+  affected: { count: number; noun: string };
+  found_by: string[];
+  effort: string;
+  open_since_label: string | null;
+  open_days: number | null;
+  owner: { name: string; source: string | null; split: Record<string, number> };
+  since_last: { state: "no_baseline" | "untracked" | "tracked"; text: string; tone: "bad" | "good" | null; new: number | null; fixed: number | null; unchanged: number | null; last: number | null };
+  short: string;
+  evidence: { caption: string; columns: string[]; rows: ThemeCell[][]; total: number; more: number };
+  plan: { when: "today" | "this_week" | "this_quarter"; text: string; effort: string; owner: string }[];
+}
+
+export interface FullReport {
+  version: "full";
+  organization: string;
+  brand: string;
+  generated_at: string;
+  modules: string[];
+  period: ExecutiveReport["period"];
+  headline: ExecutiveReport["headline"];
+  report_id: string;
+  themes: ReportTheme[];
+  funnel: { all: number; serious: number; rest: number; internet_facing: number; not_reachable: number; shortlist: number | null };
+  coverage: { blind: string[] };
+  plan: { steps: { when: string; text: string; owner: string; theme: string }[]; owners: { name: string; count: number }[] };
+  sections: { title: string; note: string; pages: number; from: number; to: number; severity?: Record<string, number> }[];
+  pages_estimate: number;
+  severity_count: Record<string, number>;
+  changes_page: { comparison_available: boolean; message: string | null };
+}
+
 export interface Recipient {
   id: string;
   kind: "admin" | "external";
@@ -58,6 +109,7 @@ export interface Subscription {
   frequency: ReportPeriod;
   day: number;
   hour: number;
+  version: ReportVersion;
   next_run_at: string | null;
   last_run_at: string | null;
   last_status: "sent" | "partial" | "failed" | null;
@@ -71,6 +123,7 @@ export interface SubscriptionBody {
   frequency: ReportPeriod;
   day: number;
   hour: number;
+  version: ReportVersion;
 }
 
 export type RecipientBody = { kind: "admin"; user_id: string } | { kind: "external"; name: string; email: string; job_title?: string };
@@ -80,7 +133,8 @@ const json = (b: unknown) => JSON.stringify(b);
 
 export const executiveApi = {
   report: (period: ReportPeriod) => request<ExecutiveReport>(`${B}${qs({ period })}`),
-  pdfUrl: (period: ReportPeriod) => `${BASE}${B}/pdf${qs({ period })}`,
+  fullReport: (period: ReportPeriod) => request<FullReport>(`${B}${qs({ period, version: "full" })}`),
+  pdfUrl: (period: ReportPeriod, version: ReportVersion = "summary") => `${BASE}${B}/pdf${qs({ period, version })}`,
   subscriptions: () =>
     request<{ items: Subscription[]; mail_configured: boolean; max_subscriptions: number; max_recipients: number; admins: { id: string; name: string; email: string }[] }>(`${B}/subscriptions`),
   create: (b: SubscriptionBody) => request<Subscription>(`${B}/subscriptions`, { method: "POST", body: json(b) }),

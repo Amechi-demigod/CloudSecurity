@@ -17,7 +17,15 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     # Local/docker-compose default; production sets DATABASE_URL to PostgreSQL.
     DATABASE_URL=sqlite:////data/cnapp.db \
     PORT=8000 \
-    WEB_CONCURRENCY=2
+    WEB_CONCURRENCY=2 \
+    # The root file system is read-only: fontconfig / Pango (WeasyPrint) cache into /tmp (a tmpfs).
+    XDG_CACHE_HOME=/tmp/.cache
+# Full executive report (HTML -> PDF with WeasyPrint): Pango, HarfBuzz and fontconfig from Debian (same packages on
+# amd64 and arm64) and DejaVu Sans as the fallback font. The Figtree fonts are vendored in app/reports/fonts.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz0b libharfbuzz-subset0 \
+        libfontconfig1 fonts-dejavu-core \
+    && rm -rf /var/lib/apt/lists/*
 RUN groupadd --gid 10001 cnapp \
     && useradd --uid 10001 --gid cnapp --no-create-home --shell /usr/sbin/nologin cnapp \
     && mkdir -p /data/geoip && chown -R cnapp:cnapp /data
