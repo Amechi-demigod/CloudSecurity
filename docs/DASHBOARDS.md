@@ -96,6 +96,30 @@ an unknown service code fall back to the affected asset's type.
 
 Both must be more than 0 and at most 3650; otherwise the API refuses to start.
 
+## Overview PDF
+
+The Overview's **Download PDF** button (Overview tab only; it replaces the browser's print) downloads a report made on the
+server with the same engine as the Executive and compliance reports (`backend/app/reports/overview.py`):
+
+```
+GET /api/reports/overview/pdf?range=30d&account=<id>      viewer or above; 503 without the PDF engine (pango)
+```
+
+* **Same data and same layout.** It reads what the widgets read (`services/dashboards.py` overview and vulnerabilities, the
+  internet scan overview) and the organisation's saved layout (`dashboard_layout`, set with Customize): the sections follow the
+  saved order, widgets switched off are left out, and so are widgets that need a module the organisation does not have. With no
+  saved layout it shows the default set. The widget list is repeated in `services/dashboard_layout.py` (`WIDGET_DEFS`) and a test
+  compares it with `frontend/src/components/overview/widgets.ts`.
+* **One section per widget**: headline numbers, one plain sentence, a chart drawn as inline SVG on the server
+  (`reports/svg.py`, no JavaScript), and where the widget lists items (top issues, top vulnerabilities, internet-facing findings,
+  things to do first, riskiest assets, compliance frameworks) their names, **owner** and **change since the last period**.
+* **Change** for a total is the difference to the daily dashboard snapshot one period earlier (the same delta the page shows) or
+  "no earlier data" when none exists; for an item it counts what was first seen after the period started ("+2 new", "none new").
+* **Owner** follows the Executive report ("Unassigned" when no tag, resource group, device group or assigned person exists).
+  Internet-scan findings carry no owner data, so they show Unassigned and the section says why.
+* Last page: method, what "since last period" means, which widgets are not in the report, limits.
+* Downloads are audit-logged (`overview_report_downloaded`) and limited to 10 per user per 10 minutes.
+
 ## Limitations
 
 * Snapshot-based numbers (changes, the exposure trend and the "Prioritised"

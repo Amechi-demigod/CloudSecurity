@@ -46,7 +46,9 @@ writer of the compliance report, `app/compliance/pdf.py`) and `delivery.py` (sch
 user (viewer, analyst, admin) can view and download it, with the same rate limit as the Summary; the download is audited
 with the version (`exec_report_downloaded`, `version: full`). The Summary is unchanged and keeps its own PDF writer
 (`app/executive/pdf.py`). Code: `app/reports/` (`base.py` registry and context, `themes.py` one function per theme,
-`build.py` assembly, `render.py` and `templates/` for HTML and PDF).
+`build.py` assembly, `render.py` and `templates/` for HTML and PDF). The same engine (renderer, page shell, fonts, owner
+and since-last rules) also builds the [compliance PDF](COMPLIANCE.md#pdf-report) (`compliance.py`) and the
+[Overview PDF](DASHBOARDS.md#overview-pdf) (`overview.py`, `svg.py`).
 
 **Pages.** Cover, Executive summary (risk score and its change with the reason, four headline numbers, the position in
 plain words), What Sentrigis can see (inventory, how deeply each area is checked, blind spots named), Findings at a glance
