@@ -66,7 +66,7 @@ Per device (one current report, replaced by each successful search; a **failed**
 - **Windows Update service** (`wuauserv`): state and start type (automatic / delayed / manual / disabled). Manual is normal on Windows 10/11 (the service is trigger-started);
 - the **update source** (above), search duration and whether it was scheduled or requested.
 
-Limits: at most 1000 updates per report (Critical first, then security), titles 512 characters, 500 CVEs per update. Validation is strict on the server: unknown fields, malformed KB / CVE ids and unknown classifications are rejected.
+Limits: at most 1000 updates per report (Critical first, then security), titles 512 characters, 500 CVEs per update. Validation is strict on the server: malformed KB / CVE ids and unknown classifications are rejected (unknown fields from a newer agent are ignored and logged by name).
 
 ## Issues and notifications
 

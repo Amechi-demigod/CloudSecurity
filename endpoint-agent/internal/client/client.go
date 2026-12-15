@@ -249,15 +249,39 @@ type CheckinResponse struct {
 	// Update is set when the server wants this device to run another
 	// (signed) agent release; older servers omit it.
 	Update *update.Offer `json:"update,omitempty"`
+	// StrippedFields lists optional check-in fields the server rejected as
+	// unknown (an older server) and this check-in was therefore sent without.
+	StrippedFields []string `json:"-"`
 }
 
 // CheckIn sends a full inventory/posture report.
 func (c *Client) CheckIn(ctx context.Context, r *model.Report) (*CheckinResponse, error) {
 	r.Normalize()
-	var out CheckinResponse
-	if err := c.postJSON(ctx, c.prefix+"/checkin", r, &out); err != nil {
+	body, err := json.Marshal(r)
+	if err != nil {
 		return nil, err
 	}
+	var out CheckinResponse
+	err = c.do(ctx, http.MethodPost, c.prefix+"/checkin", "application/json", body, nil, &out)
+	if err == nil {
+		return &out, nil
+	}
+	// A server older than this agent rejects fields it does not know (422
+	// extra_forbidden). Retry once, in this cycle, without the optional
+	// (added-later) fields it named; identity and auth are never dropped.
+	named := ExtraForbiddenFields(err)
+	if len(named) == 0 {
+		return nil, err
+	}
+	trimmed, removed, serr := StripFields(body, named)
+	if serr != nil || len(removed) == 0 {
+		return nil, err
+	}
+	out = CheckinResponse{}
+	if err := c.do(ctx, http.MethodPost, c.prefix+"/checkin", "application/json", trimmed, nil, &out); err != nil {
+		return nil, err
+	}
+	out.StrippedFields = removed
 	return &out, nil
 }
 

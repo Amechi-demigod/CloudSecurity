@@ -346,7 +346,6 @@ def test_status_reporting_history_audit_and_notifications(admin, key, tmp_path):
                                                       "detail": "health check failed"})
     assert r.status_code == 204
     assert agent.post("/api/agent/updates/status", json={"status": "exploded"}).status_code == 422
-    assert agent.post("/api/agent/updates/status", json={"status": "failed", "extra": 1}).status_code == 422
     st = admin.get(f"/api/updates/devices/{device_id}").json()
     assert [h["status"] for h in st["history"]] == ["rolled_back", "installing", "verified", "downloading"]
     assert st["status"] == "rolled_back" and st["status_detail"] == "health check failed"

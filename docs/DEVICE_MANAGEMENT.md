@@ -178,6 +178,22 @@ The server URL inside the installer is `PUBLIC_BASE_URL` (on-prem: `https://<CNA
 
 `status` prints `"enrolled": false` with `pending_enrollment` while the service is still trying. Typical log lines: `enrollment failed; retrying ... x509: certificate signed by unknown authority` (CA not embedded and not trusted: download with *Include CA*, or deploy the CA), `... no such host` / `connection refused` (DNS / firewall to the server), `enrollment token rejected` (expired, revoked or used up).
 
+### Device doesn't appear in the console
+
+**Already enrolled with another server.** Installing a pre-configured package never changes an existing enrollment: upgrades keep the device identity. If the device was enrolled with a different server (for example an older or test server), the installer's settings are *not* applied and the device keeps reporting to the old server. This is logged, not silent:
+
+- the installer log and the agent log say `This device is already enrolled with https://old.example (device <id>). The installer was for https://console.example and was NOT applied. To move it, run: sudo cnapp-agent enroll --server https://console.example --token-stdin` (the macOS pkg writes to `/var/log/install.log`; both platforms write to the agent log; the MSI's custom action output is not part of the MSI log, so read the agent log or `status` there);
+- `cnapp-agent status` shows a `last_ignored_enrollment` block: the server the installer was for, when, and why. It never contains a token.
+
+To move the device, either run `cnapp-agent enroll --server <url> --token-stdin` (elevated) with a token from the new server, or opt in to the switch when installing:
+
+- Windows MSI: add the property `CNAPP_REENROLL=1` (`msiexec /i cnapp-agent-setup.msi /qn CNAPP_REENROLL=1`).
+- macOS: a pkg cannot take properties. After installing, run (MDM script, Jamf policy, or by hand) `sudo /usr/local/cnapp-agent/bin/cnapp-agent configure --from-file enroll.json --reenroll`, where `enroll.json` is the enrollment of the new server.
+
+With the opt-in, a *different-server* installer replaces the old enrollment the next time the service starts: the device gets a **new identity** on the new server (its history stays on the old server), and the old credential is deleted only after the new enrollment succeeded. If the new enrollment fails the device keeps reporting to the old server. A same-server install is never affected by `--reenroll` or `CNAPP_REENROLL`.
+
+**The server is older than the agent (HTTP 422 `extra_forbidden`).** A newer agent can send a field an older server does not know. Servers from this version on ignore unknown fields in agent payloads (they log `agent <version> sent unknown field <path>; ignored` once per day per field, never the value). An older server rejects the check-in with `422 ... Extra inputs are not permitted`, which used to leave the device silent. The agent now retries once in the same cycle without the optional, added-later fields the server named (never identity or credentials), logs `server is older than this agent; sent check-in without fields device.classification. Upgrade the server.` and `cnapp-agent status` shows a `server_compat` block. The device then reports normally but without those fields; upgrade the server to get them.
+
 ## Enrolling devices
 
 For a handful of devices, or scripted installs, you can also enroll one by one with a token.
@@ -261,6 +277,7 @@ Check with `sudo /usr/local/cnapp-agent/bin/cnapp-agent status`, `sudo launchctl
 
 ### Re-enrollment and revocation
 
+- A pre-configured installer for a *different* server does not re-enroll an enrolled device (see [Device doesn't appear in the console](#device-doesnt-appear-in-the-console)); `configure --reenroll` / `CNAPP_REENROLL=1` opts in.
 - Running `enroll` again with a new token **re-enrolls** the device. The server recognizes the machine by a SHA-256 of its OS machine identifier (Windows `MachineGuid`, macOS `IOPlatformUUID`). It keeps the same device record and history, issues a new secret and invalidates the old one. This also reactivates a revoked device.
 - **Revoke** (admin, device page) invalidates the credential immediately and cancels pending actions. The agent keeps running but is rejected (`403`) until someone re-enrolls it.
 - **Delete** (admin, after revoking) removes the device and all its data.
@@ -915,7 +932,7 @@ Admins can run **approved scripts** from a signed library on a device (**Devices
   - The file is written atomically (temp file and rename).
 - **Separate authentication planes.** `/api/agent/*` only accepts `Authorization: Bearer cnd_...` and never reads cookies, so there is no CSRF surface. `/api/devices/*` and every other user API only accept a user session (with CSRF on writes) and RBAC. A device credential cannot call user APIs, a session cannot act as a device, and the sensor ingest token is not a device credential. The tests cover all of these.
 - **Transport.** HTTPS only (TLS 1.2+), the system trust store plus an optional `--ca-file` (or `CNAPP_CA_FILE`) for private PKI, copied into the protected state directory at enrollment, no redirects followed (so the credential cannot be sent elsewhere), and responses capped at 1 MiB. Plain http is possible only with the explicit `--insecure-dev` flag.
-- **Strict input validation.** Agent payloads are validated by Pydantic models that reject unknown fields and limit every string, list and map: at most 10,000 software items, 40 posture checks and 16 KiB of data per check. `/api/agent/*` bodies are capped at 6 MiB (`AGENT_MAX_REQUEST_BYTES`; nginx allows 8 MiB on that path only) and other APIs stay at 1 MiB. Log bundles must be gzip and at most `DEVICE_LOG_BUNDLE_MAX_BYTES`. Each device is rate-limited (`DEVICE_RATE_LIMIT` requests per `DEVICE_RATE_WINDOW_SECONDS`).
+- **Strict input validation, tolerant of newer agents.** Unknown fields are ignored (and reported by path, once per agent version) so an agent newer than the server keeps working; console APIs still reject them. Agent payloads are validated by Pydantic models that limit every string, list and map: at most 10,000 software items, 40 posture checks and 16 KiB of data per check. `/api/agent/*` bodies are capped at 6 MiB (`AGENT_MAX_REQUEST_BYTES`; nginx allows 8 MiB on that path only) and other APIs stay at 1 MiB. Log bundles must be gzip and at most `DEVICE_LOG_BUNDLE_MAX_BYTES`. Each device is rate-limited (`DEVICE_RATE_LIMIT` requests per `DEVICE_RATE_WINDOW_SECONDS`).
 - **No shells.** Collectors run fixed commands by absolute path with fixed arguments. PowerShell scripts are constants passed with `-EncodedCommand`, and nothing from the server is ever interpolated into them.
 - **Agent logs** rotate at 5 MiB with one backup, in an owner-only directory.
 

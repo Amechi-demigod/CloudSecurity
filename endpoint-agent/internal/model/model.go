@@ -1,5 +1,6 @@
 // Package model defines the JSON documents exchanged with the CNAPP server.
-// They mirror backend/app/schemas_devices.py; the server rejects unknown fields.
+// They mirror backend/app/schemas_devices.py. Current servers ignore unknown fields; older
+// ones reject them with a 422, see internal/client/compat.go.
 package model
 
 import "time"

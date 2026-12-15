@@ -51,6 +51,17 @@ type State struct {
 	// OSUpdatesLastScan is when the last Windows Update search finished
 	// (internal/osupdates), so restarts do not trigger extra searches.
 	OSUpdatesLastScan time.Time `json:"os_updates_last_scan,omitempty"`
+	// ServerCompat is set while the server rejects fields this agent sends
+	// (an older server): the last check-in went out without them.
+	ServerCompat *ServerCompat `json:"server_compat,omitempty"`
+}
+
+// ServerCompat records that the server is older than this agent.
+type ServerCompat struct {
+	OmittedFields []string  `json:"omitted_fields"`
+	Since         time.Time `json:"since"`
+	LastSeen      time.Time `json:"last_seen"`
+	Note          string    `json:"note"`
 }
 
 // Paths are the agent's directories.
@@ -189,7 +200,7 @@ func Remove(p Paths) error {
 	}
 	for _, f := range []string{p.StateFile(), p.CAFile(), p.PolicyFile(),
 		filepath.Join(p.StateDir, "lostmode.json"), filepath.Join(p.StateDir, "signin.json"),
-		filepath.Join(p.StateDir, "signin-recovery.json"), p.ServiceFile()} {
+		filepath.Join(p.StateDir, "signin-recovery.json"), p.ServiceFile(), p.IgnoredFile()} {
 		if err := os.Remove(f); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}

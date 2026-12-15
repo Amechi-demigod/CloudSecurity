@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
+from ..agent_payload import AgentPayload
 from ..schemas import UTCDateTime
 
 DOMAIN_RE = r"^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)+$"
@@ -410,8 +411,9 @@ Guid = Annotated[str, StringConstraints(pattern=GUID_RE, to_lower=True)]
 Uac = Annotated[int, Field(ge=0, le=2**32 - 1)]
 
 
-class _Upload(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class _Upload(AgentPayload):
+    """Directory batch uploaded by an agent or collector: unknown fields are ignored (app/agent_payload.py)."""
+    model_config = ConfigDict(str_strip_whitespace=False)
 
 
 class ComputerIn(_Upload):
@@ -479,7 +481,7 @@ _HOST = Annotated[str, StringConstraints(max_length=255, pattern=r"^[A-Za-z0-9._
 _TEXT64 = Annotated[str, StringConstraints(max_length=64)]
 
 
-class CollectorFacts(_Strict):
+class CollectorFacts(AgentPayload):
     """What a collector reports about its host (enrollment and heartbeat)."""
 
     hostname: _HOST = ""
@@ -502,24 +504,24 @@ class CollectorFacts(_Strict):
         return v
 
 
-class CollectorEnrollIn(_Strict):
+class CollectorEnrollIn(AgentPayload):
     token: Annotated[str, StringConstraints(min_length=10, max_length=128)]
     machine_id: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")] | Literal[""] = ""
     facts: CollectorFacts
 
 
-class CollectorHeartbeatIn(_Strict):
+class CollectorHeartbeatIn(AgentPayload):
     facts: CollectorFacts
 
 
-class CollectorResultIn(_Strict):
+class CollectorResultIn(AgentPayload):
     nonce: Annotated[str, StringConstraints(min_length=16, max_length=64)]
     status: Literal["succeeded", "failed", "rejected"]
     output: Annotated[str, StringConstraints(max_length=8000)] = ""
     result_data: dict | None = None
 
 
-class CollectorUpdateStatusIn(_Strict):
+class CollectorUpdateStatusIn(AgentPayload):
     release_id: Annotated[str, StringConstraints(max_length=32)] = ""
     from_version: _TEXT64 = ""
     to_version: _TEXT64 = ""

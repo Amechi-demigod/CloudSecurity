@@ -52,6 +52,10 @@ type EnrollConfig struct {
 	// AllowWipe is set by a pre-configured installer downloaded with "Allow
 	// remote wipe" (Windows): `configure` stores it in policy.json.
 	AllowWipe bool `json:"allow_wipe,omitempty"`
+	// Reenroll (`configure --reenroll`, MSI property CNAPP_REENROLL): an
+	// already enrolled device moves to ServerURL when it differs from the
+	// enrolled server. Without it a different-server config is ignored.
+	Reenroll bool `json:"reenroll,omitempty"`
 }
 
 // EnrollFile is the full path of enroll.json.

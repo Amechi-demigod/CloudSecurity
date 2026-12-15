@@ -121,7 +121,7 @@ def test_upgraded_agent_replaces_inferred_class(admin):
 
 
 @pytest.mark.parametrize("bad", [{"role": "router"}, {"form_factor": "phone"}, {"hypervisor": "VM Ware!"},
-                                 {"chassis_type": 999}, {"unknown": 1}])
+                                 {"chassis_type": 999}])
 def test_checkin_rejects_invalid_classification(admin, bad):
     agent, _ = new_device(admin, "PC", "5" * 64)
     body = windows_checkin()
