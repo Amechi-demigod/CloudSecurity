@@ -36,7 +36,7 @@ from sqlalchemy.orm import Session
 from ..directory.models import FINDING_TYPES, DirectoryFinding, DirectorySource
 from ..engine import posture
 from ..models import Asset, Device, Finding, ScanRun, Vulnerability, utcnow
-from ..services import dashboards
+from ..services import dashboards, vuln_sla
 from ..services import devices as device_svc
 
 ITEMS = 25  # failing objects listed per check (the console links to the full list)
@@ -201,8 +201,9 @@ def _cloud(db: Session, ids: list[str], scope: Scope) -> dict[str, Result]:
                     .where(Finding.rule_id == rule.id, Finding.status == "open", Asset.removed_at.is_(None)))
             if scope.account:
                 stmt = stmt.where(Asset.subscription_id == scope.account)
-            for fid, _aid, name, sev, first in db.execute(stmt.order_by(Asset.name, Finding.id).limit(ITEMS)):
-                r.items.append({"label": name, "detail": sev, "since": first, "link": f"/findings?finding={fid}"})
+            for fid, aid, name, sev, first in db.execute(stmt.order_by(Asset.name, Finding.id).limit(ITEMS)):
+                r.items.append({"label": name, "detail": sev, "since": first, "link": f"/findings?finding={fid}",
+                                "severity": sev, "asset_id": aid})
         out[cid] = r
     return out
 
@@ -237,9 +238,16 @@ def _endpoint(db: Session, ids: list[str], scope: Scope, now: datetime) -> dict[
         link = f"/devices?issue={code}"
         r = Result(cid, "endpoint", title, status, failing=len(bad), total=len(applicable), link=link,
                    detail="" if applicable else "no active device reports this check")
+        days = vuln_sla.device_fix_days(code)
         for d in bad[:ITEMS]:
-            r.items.append({"label": d.hostname, "detail": issues[d.id][code].get("detail") or "",
-                            "link": f"/devices/{d.id}"})
+            item = {"label": d.hostname, "detail": issues[d.id][code].get("detail") or "", "link": f"/devices/{d.id}",
+                    "device_id": d.id}
+            if days is not None:  # a deadline exists for this setting: counted from when it was first recorded failing
+                item["fix_days"] = days
+                first = device_svc.issue_first_seen(d, code)
+                if first is not None:
+                    item["since"] = first
+            r.items.append(item)
         out[cid] = r
     return out
 
@@ -286,7 +294,8 @@ def _vuln(db: Session, ids: list[str], scope: Scope, now: datetime) -> dict[str,
             for v in rows:
                 where = names.get(v.device_id or "", "") if v.device_id else (v.asset.name if v.asset else "")
                 r.items.append({"label": f"{v.cve_id} {v.package} {v.version}".strip(), "detail": where,
-                                "since": v.first_seen,
+                                "since": v.first_seen, "severity": v.severity, "kev": bool(v.kev),
+                                "asset_id": v.asset_id, "device_id": v.device_id,
                                 "link": f"/devices/{v.device_id}" if v.device_id else "/vulnerabilities"})
         out[cid] = r
     return out

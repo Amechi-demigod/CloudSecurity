@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, Download, FileText, Mail, Printer, ShieldCheck } from "lucide-react";
+import { ChevronDown, ChevronRight, Download, FileText, Mail, ShieldCheck } from "lucide-react";
 import { Fragment, useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
@@ -401,19 +401,10 @@ export default function Compliance() {
               <FileText aria-hidden className="h-3.5 w-3.5" />
               Export CSV
             </a>
-            <a href={complianceApi.pdfUrl([fw], scope)} className="inline-flex items-center gap-1.5 rounded border border-line bg-surface-2 px-3 py-1.5 text-sm font-medium text-ink hover:bg-line" title="The same PDF report the scheduled emails attach">
+            <a href={complianceApi.pdfUrl([fw], scope)} className="inline-flex items-center gap-1.5 rounded border border-line bg-surface-2 px-3 py-1.5 text-sm font-medium text-ink hover:bg-line" title="The full compliance report: failed controls and why, evidence with dates, owners, fix-by dates, accepted risks and a fix plan. The same PDF the scheduled emails attach">
               <Download aria-hidden className="h-3.5 w-3.5" />
-              PDF report
+              Download PDF
             </a>
-            <button
-              type="button"
-              onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 rounded border border-line bg-surface-2 px-3 py-1.5 text-sm font-medium text-ink hover:bg-line"
-              title="Print this page or save it as a PDF"
-            >
-              <Printer aria-hidden className="h-3.5 w-3.5" />
-              Export PDF
-            </button>
           </div>
         }
       />
