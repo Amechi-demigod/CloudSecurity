@@ -1,57 +1,65 @@
 import { Check, Circle, Globe2, Play, Plus } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../auth/context";
-import { CodeBlock } from "../../components/FixTabs";
+import { AddTargetsPanel, type FlowStart } from "../../components/addTargets";
 import { NotAsvBanner, ResultBadge, ScopeModal } from "../../components/external";
 import { OverflowMenu } from "../../components/OverflowMenu";
 import ReputationPanel from "./Reputation";
 import { FindingsPanel } from "./ExternalFindings";
-import { errMsg, inputCls, PROFILE_LABEL } from "../../lib/externalUi";
+import { errMsg, inputCls } from "../../lib/externalUi";
+import { checkingLine, needsProof } from "../../lib/addTargets";
 import { ScanHistory, ScanSettingsDialog } from "../../components/externalScan";
 import { fmtWindow, SCAN_ZONE } from "../../lib/scanWindow";
 import { Button, Card, Empty, ErrorNote, Modal, NameCell, None, NumCell, PageHeader, Pill, PillRow, Table, TextCell, type PillTone } from "../../components/ui";
+import { fmtDay } from "../../lib/dates";
 import { externalApi, type ExtFindingGroup, type ExtOverview, type ExtTarget } from "../../externalApi";
-import { fmtAgo, fmtTime } from "../../lib/format";
+import { fmtAgo, fmtHours, fmtTime } from "../../lib/format";
 import { useUrlState } from "../../lib/useUrlState";
 import { useApi } from "../../lib/useApi";
 import { useSort } from "../../lib/useSort";
 import { PAGE_INFO } from "../../lib/pageInfo";
 
-function TargetStatus({ t }: { t: ExtTarget }) {
-  const [tone, text]: [PillTone, string] = t.verified
-    ? ["good", t.kind === "domain" ? "Verified" : "Approved"]
-    : t.approval_status === "requested"
-      ? ["info", "Requested"]
-      : t.approval_status === "rejected"
-        ? ["critical", "Rejected"]
-        : t.kind !== "domain"
-          ? ["medium", "Needs approval"]
-          : ["medium", "Waiting for proof"];
-  return (
-    <PillRow>
-      <Pill tone={tone}>{text}</Pill>
-      {t.default_password_checks && <Pill tone="medium" title="Default-password checks are on">Passwords</Pill>}
-    </PillRow>
-  );
+function targetStatus(t: ExtTarget, now: number): { tone: PillTone; title: string; sub: string } {
+  if (t.kind === "domain") {
+    if (t.verified) {
+      const by = t.verified_method === "dns" ? "by DNS record" : t.verified_method === "http" ? "by file" : (t.verified_detail ?? "covered by a verified domain");
+      return { tone: "good", title: "Verified", sub: `${by}${t.verified_at ? `, ${fmtDay(t.verified_at)}` : ""}` };
+    }
+    if (t.check_state === "stopped") return { tone: "medium", title: "Stopped checking after 2 days", sub: "No record found · check again or remove it" };
+    return { tone: "info", title: "Checking for your DNS record", sub: checkingLine(t, now) };
+  }
+  if (t.verified) {
+    const by = t.verified_method === "cloud" ? "one of your cloud IPs" : t.verified_method === "domain" ? "points to a verified domain" : "by a Sentrigis administrator";
+    return { tone: "good", title: "Approved", sub: `${by}${t.verified_at ? `, ${fmtDay(t.verified_at)}` : ""}` };
+  }
+  if (t.approval_status === "requested") return { tone: "info", title: "Waiting for approval", sub: t.attested_at ? `Asked ${fmtTime(t.attested_at)}` : "Asked" };
+  if (t.approval_status === "rejected") return { tone: "critical", title: "Not approved", sub: t.approval_note ?? "Ask again with more detail" };
+  return { tone: "medium", title: "Needs approval", sub: "Say why you may scan it" };
 }
 
-function TargetRow({ t, systems, issues, admin, analyst, anyRunning, scanning, onChange }: { t: ExtTarget; systems: number; issues: number; admin: boolean; analyst: boolean; anyRunning: boolean; scanning: boolean; onChange: () => void }) {
-  const [open, setOpen] = useState(false);
+function scheduleText(t: ExtTarget, sched: ExtOverview["schedule"] | undefined): string {
+  if (t.kind === "domain" && !t.verified) return t.check_state === "stopped" ? "Paused" : "Starts when verified";
+  if (!t.verified) return t.approval_status === "requested" ? "Starts when approved" : "Not scheduled";
+  if (!sched?.enabled) return "Off";
+  return sched.interval_hours === 24 ? "Every day" : sched.interval_hours === 168 ? "Every week" : `Every ${fmtHours(sched.interval_hours)}`;
+}
+
+function TargetRow({ t, lastSeen, schedule, now, admin, analyst, anyRunning, scanning, onChange, onFlow }: {
+  t: ExtTarget; lastSeen: string | null; schedule: ExtOverview["schedule"] | undefined; now: number; admin: boolean; analyst: boolean; anyRunning: boolean;
+  scanning: boolean; onChange: () => void; onFlow: (s: FlowStart) => void;
+}) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
-  const [attest, setAttest] = useState("");
-  const [consentOpen, setConsentOpen] = useState(false);
-  const [consent, setConsent] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const st = targetStatus(t, now);
 
-  async function run(fn: () => Promise<unknown>, done?: string) {
+  async function run(fn: () => Promise<unknown>) {
     setBusy(true);
     setMsg(null);
     try {
       await fn();
-      if (done) setMsg(done);
       onChange();
     } catch (e) {
       setMsg(errMsg(e));
@@ -60,120 +68,51 @@ function TargetRow({ t, systems, issues, admin, analyst, anyRunning, scanning, o
     }
   }
 
+  const stopped = t.kind === "domain" && !t.verified && t.check_state === "stopped";
+  const checking = t.kind === "domain" && !t.verified && !stopped;
+  const needsAsk = t.kind !== "domain" && !t.verified && t.approval_status !== "requested";
+  let primary: React.ReactNode = null;
+  if (admin) {
+    if (checking) primary = <Button variant="primary" onClick={() => onFlow({ step: 2, targetId: t.id })}>Show record</Button>;
+    else if (stopped) primary = <Button variant="primary" disabled={busy} onClick={() => void run(() => externalApi.checkAgain(t.id))}>Check again</Button>;
+    else if (needsAsk) primary = <Button variant="primary" onClick={() => onFlow({ step: 3, targetId: t.id })}>{t.approval_status === "rejected" ? "Ask again" : "Request approval"}</Button>;
+    else primary = <Button onClick={() => setSettingsOpen(true)}>Settings</Button>;
+  }
+
   return (
     <li className="border-b border-line px-4 py-3 last:border-0">
       <div className="flex items-center gap-3">
-        <div className="w-[300px] min-w-0 shrink-0">
-          <NameCell name={t.value} sub={t.kind === "cidr" ? "IP range" : t.kind === "ip" ? "Single IP address" : "Domain and subdomains"} />
+        <div className="w-[260px] min-w-0 shrink-0">
+          <NameCell name={t.value} sub={t.kind === "cidr" ? "IP range" : t.kind === "ip" ? "IP address" : "Domain · subdomains included"} />
         </div>
-        <div className="w-[170px] shrink-0">
-          <TargetStatus t={t} />
+        <div className="min-w-0 flex-1">
+          <PillRow>
+            <Pill tone={st.tone}>{st.title}</Pill>
+            {t.default_password_checks && <Pill tone="medium" title="Default-password checks are on">Passwords</Pill>}
+          </PillRow>
+          <p className="mt-0.5 text-xs text-ink-3">{st.sub}</p>
         </div>
-        <div className="w-[80px] shrink-0">
-          <NumCell value={systems} />
+        <div className="w-[140px] shrink-0 text-sm text-ink-2" title={t.window_start_hour == null ? undefined : `Scans run ${fmtWindow(t.window_start_hour, t.window_end_hour)} ${SCAN_ZONE.label} time`}>{scheduleText(t, schedule)}</div>
+        <div className="w-[110px] shrink-0 text-sm text-ink-2">{scanning ? "Running…" : lastSeen ? fmtAgo(lastSeen) : "Not yet"}</div>
+        <div className="flex shrink-0 items-center gap-2">
+          {primary}
+          <OverflowMenu
+            label={`More actions for ${t.value}`}
+            items={[
+              ...(analyst && t.verified ? [{ label: scanning ? "Scanning…" : `Scan only ${t.value}`, disabled: busy || anyRunning, onSelect: () => void run(async () => { await externalApi.scanTarget(t.id); }) }] : []),
+              ...(admin && primary !== null && (checking || stopped || needsAsk) ? [{ label: "Settings", onSelect: () => setSettingsOpen(true) }] : []),
+              ...(admin ? [{ label: "Remove…", danger: true, disabled: busy, onSelect: () => setRemoving(true) }] : []),
+            ]}
+          />
         </div>
-        <div className="w-[90px] shrink-0">
-          <NumCell value={issues} />
-        </div>
-        <div className="w-[100px] shrink-0">
-          <PillRow><Pill tone={t.scan_profile === "standard" ? "neutral" : "info"}>{PROFILE_LABEL[t.scan_profile] ?? t.scan_profile}</Pill></PillRow>
-        </div>
-        <div className="w-[130px] shrink-0 text-sm text-ink-2" title={t.window_start_hour == null ? undefined : `${SCAN_ZONE.label} time`}>{fmtWindow(t.window_start_hour, t.window_end_hour)}</div>
-        <span className="flex-1" />
-        {admin && <Button onClick={() => setSettingsOpen(true)}>Edit</Button>}
-        {admin && t.kind === "domain" && !t.verified && (
-          <Button variant="primary" disabled={busy} onClick={() => void run(async () => {
-            const r = await externalApi.verify(t.id);
-            if (!r.verified) throw new Error(r.error ?? "Not verified");
-          }, "Verified.")}>
-            Verify
-          </Button>
-        )}
-        {analyst && t.verified && (
-          <Button disabled={busy || anyRunning} title={anyRunning && !scanning ? "A scan is already running" : `Scan only ${t.value}`}
-            onClick={() => void run(async () => { await externalApi.scanTarget(t.id); })}>
-            <Play aria-hidden className="mr-1 inline h-3.5 w-3.5" />
-            {scanning ? "Scanning…" : "Scan"}
-          </Button>
-        )}
-        <OverflowMenu
-          label={`More actions for ${t.value}`}
-          items={[
-            { label: open ? "Hide details" : t.verified ? "Details" : "How to prove it's yours", onSelect: () => setOpen(!open) },
-            ...(admin ? [{ label: "Remove…", danger: true, disabled: busy, onSelect: () => setRemoving(true) }] : []),
-          ]}
-        />
       </div>
       {msg && <p role="status" className="mt-2 text-sm text-ink-2">{msg}</p>}
-      {t.last_check_error && !t.verified && <p className="mt-1 text-xs text-ink-3">Last check: {t.last_check_error}</p>}
-      {open && (
-        <div className="mt-3 space-y-3 text-sm">
-          {t.proof && (
-            <div className="space-y-2">
-              <p className="text-ink-2">Prove you control this domain with a DNS TXT record, then choose Verify. Subdomains of a verified domain are covered.</p>
-              <p className="font-medium text-ink">Add a TXT record named <code>_sentrigis</code> (full name <code>{t.proof.txt_name}</code>) with this value</p>
-              <CodeBlock code={t.proof.txt_value} label="TXT record value" />
-              <p className="text-xs text-ink-3">DNS changes can take a while to appear.</p>
-            </div>
-          )}
-          {t.kind !== "domain" && !t.verified && (
-            <div className="space-y-2">
-              <p className="text-ink-2">
-                An IP address is scanned only when one of your verified domains points to it, or it belongs to your connected cloud accounts. Otherwise a platform owner
-                must approve it after you confirm you are authorised to scan it.
-              </p>
-              {admin && t.approval_status !== "requested" && (
-                <>
-                  <label htmlFor={`att-${t.id}`} className="block text-sm font-medium text-ink-2">Authorisation statement</label>
-                  <textarea id={`att-${t.id}`} rows={2} className={inputCls} value={attest} onChange={(e) => setAttest(e.target.value)}
-                    placeholder="We own or are authorised to scan this address and allow Sentrigis to scan it." />
-                  <Button disabled={busy || attest.trim().length < 20} onClick={() => void run(() => externalApi.requestApproval(t.id, attest), "Approval requested.")}>
-                    Request approval
-                  </Button>
-                </>
-              )}
-              {t.approval_note && <p className="text-ink-2">Platform owner note: {t.approval_note}</p>}
-            </div>
-          )}
-          {admin && (
-            <div className="rounded border border-line bg-surface-2 p-3">
-              <label className="flex items-start gap-2">
-                <input type="checkbox" className="mt-1" checked={t.default_password_checks} disabled={busy}
-                  onChange={(e) => (e.target.checked ? setConsentOpen(true) : void run(() => externalApi.setDefaultPasswords(t.id, false, false)))} />
-                <span>
-                  <span className="font-medium text-ink">Check for vendor default passwords (optional)</span>
-                  <span className="block text-xs text-ink-3">
-                    Off by default. Tries a few well-known default logins on HTTP Basic admin pages, slowly, and stops at the first success. The passwords tried are
-                    never stored or shown.{t.consent_by && ` Enabled by ${t.consent_by} on ${fmtTime(t.consent_at!)}.`}
-                  </span>
-                </span>
-              </label>
-            </div>
-          )}
-        </div>
-      )}
       {settingsOpen && <ScanSettingsDialog t={t} onClose={() => setSettingsOpen(false)} onSaved={onChange} />}
       <Modal open={removing} onClose={() => setRemoving(false)} title={`Remove ${t.value}?`}>
         <p className="text-sm text-ink-2">It will no longer be scanned. Issues already found for it stay in your history.</p>
         <div className="mt-4 flex justify-end gap-2">
           <Button onClick={() => setRemoving(false)}>Cancel</Button>
           <Button variant="danger" onClick={() => { setRemoving(false); void run(() => externalApi.removeTarget(t.id)); }}>Remove</Button>
-        </div>
-      </Modal>
-      <Modal open={consentOpen} onClose={() => setConsentOpen(false)} title="Enable default-password checks">
-        <p className="text-sm text-ink-2">
-          The scanner will try a short built-in list of vendor-default credentials (at most a few attempts per login page) against {t.value}. This can lock accounts
-          or raise alerts in your monitoring. Your consent is recorded in the audit log.
-        </p>
-        <label className="mt-3 flex items-start gap-2 text-sm">
-          <input type="checkbox" className="mt-1" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
-          <span>I am authorised to test this target and consent to default-password checks.</span>
-        </label>
-        <div className="mt-4 flex justify-end gap-2">
-          <Button onClick={() => setConsentOpen(false)}>Cancel</Button>
-          <Button variant="primary" disabled={!consent} onClick={() => { setConsentOpen(false); void run(() => externalApi.setDefaultPasswords(t.id, true, true)); setConsent(false); }}>
-            Enable
-          </Button>
         </div>
       </Modal>
     </li>
@@ -199,42 +138,6 @@ function failSentence(groups: ExtFindingGroup[]): string {
   const parts = top.map((g) => `${g.title} (${plural(g.affected, "place")})`);
   const list = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0];
   return `The biggest sources are ${list}.`;
-}
-
-function AddTargetModal({ open, onClose, onAdded, max }: { open: boolean; onClose: () => void; onAdded: () => void; max: number }) {
-  const [value, setValue] = useState("");
-  const [err, setErr] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  async function add() {
-    setBusy(true);
-    setErr(null);
-    try {
-      await externalApi.addTarget(value);
-      setValue("");
-      onAdded();
-      onClose();
-    } catch (e) {
-      setErr(errMsg(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <Modal open={open} onClose={onClose} title="Add domain or IP">
-      <form onSubmit={(e) => { e.preventDefault(); if (value.trim()) void add(); }} className="space-y-3">
-        <div>
-          <label htmlFor="ext-target" className="mb-1 block text-sm font-medium text-ink-2">Domain or IP address</label>
-          <input id="ext-target" className={inputCls} value={value} onChange={(e) => setValue(e.target.value)} placeholder="shop.example.com or 203.0.113.10" />
-          <p className="mt-1 text-xs text-ink-3">You can also enter an IP address range (up to 256 addresses). You can add up to {max} in total. Only verified ones are scanned.</p>
-        </div>
-        <ErrorNote error={err} />
-        <div className="flex justify-end gap-2">
-          <Button onClick={onClose}>Cancel</Button>
-          <Button type="submit" variant="primary" disabled={!value.trim() || busy}>Add</Button>
-        </div>
-      </form>
-    </Modal>
-  );
 }
 
 function ScheduleModal({ open, onClose, o, onSaved }: { open: boolean; onClose: () => void; o: ExtOverview | null | undefined; onSaved: () => void }) {
@@ -295,7 +198,7 @@ export default function AttackSurface() {
   /** Switching tabs drops the filters of the previous one. */
   const setTab = (k: TabKey) => setParams(k === "overview" ? {} : { tab: k }, { replace: true });
   const ov = useApi(externalApi.overview, [], 8000);
-  const targets = useApi(externalApi.targets, []);
+  const targets = useApi(externalApi.targets, [], 10000);
   const hosts = useApi(externalApi.hosts, [], 20000);
   const scans = useApi(externalApi.scans, [], 20000);
   const reports = useApi(externalApi.reports, []);
@@ -314,7 +217,12 @@ export default function AttackSurface() {
     { ports: "desc", findings: "desc", first: "desc" },
   );
   const [err, setErr] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
+  const [flow, setFlow] = useState<FlowStart | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, []);
   const [scheduling, setScheduling] = useState(false);
   const [scoping, setScoping] = useState(false);
   // a running scan of a single target names it (its record lists only that target)
@@ -348,10 +256,10 @@ export default function AttackSurface() {
   }
 
   const list = targets.data ?? [];
-  // Systems and open issues per target, counted from the systems list the page already loads.
-  const countFor = (t: ExtTarget) => {
+  // The newest sighting of any system of the target: when it was last scanned.
+  const lastSeenFor = (t: ExtTarget): string | null => {
     const mine = (hosts.data ?? []).filter((h) => (t.kind === "domain" ? h.host === t.value || h.host.endsWith(`.${t.value}`) : t.kind === "ip" ? h.ip === t.value || h.host === t.value : false));
-    return { systems: mine.length, issues: mine.reduce((n, h) => n + h.findings, 0) };
+    return mine.length ? mine.map((h) => h.last_seen).sort().slice(-1)[0] : null;
   };
   const domains = list.filter((t) => t.kind === "domain");
   const unproven = list.filter((t) => !t.verified);
@@ -431,9 +339,9 @@ export default function AttackSurface() {
             </div>
             <ul className="mt-2 divide-y divide-line">
               <ChecklistItem done={hasTargets} title="Add your domains" sub={hasTargets ? list.slice(0, 3).map((t) => t.value).join(", ") + (list.length > 3 ? ` and ${list.length - 3} more` : "") : "Add a domain or IP address you own"}
-                action={admin ? { label: "Add", onClick: () => setAdding(true) } : undefined} />
+                action={admin ? { label: "Add", onClick: () => setFlow({ step: 1 }) } : undefined} />
               <ChecklistItem done={proven} title="Prove you own them" sub={proven ? "Verified" : hasTargets ? `${unproven.length} of ${list.length} waiting for proof` : "Add a domain first"}
-                action={hasTargets ? { label: "Verify", onClick: () => setTab("targets") } : undefined} />
+                action={hasTargets && admin ? { label: "Verify", onClick: () => (list.some(needsProof) ? setFlow({ step: 2 }) : setTab("targets")) } : hasTargets ? { label: "Verify", onClick: () => setTab("targets") } : undefined} />
               <ChecklistItem done={scheduleOn} title="Scan automatically every week" sub={scheduleOn ? `Every ${o?.schedule.interval_hours === 24 ? "day" : o?.schedule.interval_hours === 168 ? "week" : `${o?.schedule.interval_hours} hours`}` : "Find new problems without remembering to scan"}
                 action={admin ? { label: "Turn on", onClick: () => setScheduling(true) } : undefined} />
               <ChecklistItem done={scoped} title="Confirm what's in scope" sub={scoped ? `Confirmed by ${o?.scope.confirmed_by}` : "Needed only before your first report"}
@@ -443,7 +351,7 @@ export default function AttackSurface() {
         </div>
       )}
 
-      {tab === "reputation" && <ReputationPanel />}
+      {tab === "reputation" && <ReputationPanel waiting={list.filter(needsProof)} onShowRecord={admin ? (id) => setFlow({ step: 2, targetId: id }) : undefined} />}
 
       {tab === "results" && <FindingsPanel />}
 
@@ -489,23 +397,22 @@ export default function AttackSurface() {
           actions={
             <>
               <span className="text-xs text-ink-3">Only verified ones are scanned.</span>
-              {admin && <Button variant="primary" onClick={() => setAdding(true)}><Plus aria-hidden className="mr-1 inline h-3.5 w-3.5" />Add domain or IP</Button>}
+              {admin && <Button variant="primary" onClick={() => setFlow({ step: 1 })}><Plus aria-hidden className="mr-1 inline h-3.5 w-3.5" />Add domains or IPs</Button>}
             </>
           }
         >
           {list.length === 0 ? (
-            <Empty icon={Globe2} title="Nothing added yet">Add a domain you own, then prove it with a DNS record or a file.</Empty>
+            <Empty icon={Globe2} title="Nothing added yet">Add a domain you own and prove it with one DNS record.</Empty>
           ) : (
             <>
             <div className="-mx-4 -mt-4 flex items-center gap-3 border-b border-line px-4 py-2 text-xs uppercase tracking-wide text-ink-3" aria-hidden>
-              <span className="w-[300px] shrink-0">Domain or IP</span>
-              <span className="w-[170px] shrink-0">Ownership</span>
-              <span className="w-[80px] shrink-0 text-right">Systems</span>
-              <span className="w-[90px] shrink-0 text-right">Open issues</span>
-              <span className="w-[100px] shrink-0">Scan profile</span>
-              <span className="w-[130px] shrink-0">Scan window</span>
+              <span className="w-[260px] shrink-0">Domain or IP</span>
+              <span className="flex-1">Status</span>
+              <span className="w-[140px] shrink-0">Schedule</span>
+              <span className="w-[110px] shrink-0">Last scan</span>
+              <span className="w-[150px] shrink-0 text-right">Action</span>
             </div>
-            <ul className="-mx-4 -mb-4">{list.map((t) => <TargetRow key={t.id} t={t} systems={countFor(t).systems} issues={countFor(t).issues} admin={admin} analyst={can("analyst")} anyRunning={!!o?.running} scanning={runningTarget === t.value} onChange={() => { targets.reload(); ov.reload(); }} />)}</ul>
+            <ul className="-mx-4 -mb-4">{list.map((t) => <TargetRow key={t.id} t={t} lastSeen={lastSeenFor(t)} schedule={o?.schedule} now={now} admin={admin} analyst={can("analyst")} anyRunning={!!o?.running} scanning={runningTarget === t.value} onFlow={setFlow} onChange={() => { targets.reload(); ov.reload(); hosts.reload(); }} />)}</ul>
             </>
           )}
           <p className="mt-3 text-xs text-ink-3">{list.length} of {o?.limits.max_targets ?? 25} domains and IPs used. Ranges can be up to /24.</p>
@@ -513,7 +420,7 @@ export default function AttackSurface() {
         </Card>
       )}
 
-      <AddTargetModal open={adding} onClose={() => setAdding(false)} onAdded={reloadAll} max={o?.limits.max_targets ?? 25} />
+      {flow && <AddTargetsPanel start={flow} overview={o} max={o?.limits.max_targets ?? 25} onClose={() => setFlow(null)} onChanged={reloadAll} />}
       {scheduling && <ScheduleModal open onClose={() => setScheduling(false)} o={o} onSaved={reloadAll} />}
       {o && <ScopeModal open={scoping} onClose={() => setScoping(false)} scope={o.scope} canEdit={admin} onSaved={reloadAll} />}
     </div>

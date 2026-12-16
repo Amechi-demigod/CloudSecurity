@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import { useAuth } from "../../auth/context";
 import { GradeBadge } from "../../components/reputation";
 import { Button, Empty, ErrorNote, Stat } from "../../components/ui";
-import { externalApi, reputationApi, type RepDomain, type RepFinding, type RepSummary } from "../../externalApi";
+import { externalApi, reputationApi, type ExtTarget, type RepDomain, type RepFinding, type RepSummary } from "../../externalApi";
 import { errMsg } from "../../lib/externalUi";
 import { fmtAgo, fmtUntil } from "../../lib/format";
 import { certStatus, emailFakeable, emailStatus, lookalikeStatus, lookalikes, newCerts, plural, toFix } from "../../lib/reputation";
@@ -64,7 +64,32 @@ function DomainCard({ d, findings }: { d: RepDomain; findings: RepFinding[] }) {
   );
 }
 
-export default function ReputationPanel() {
+function WaitingBanner({ waiting, onShowRecord }: { waiting: ExtTarget[]; onShowRecord?: (id: string) => void }) {
+  const names = waiting.map((t) => t.value).join(", ");
+  return (
+    <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-accent/40 bg-accent/5 px-4 py-3 text-sm text-ink-2">
+      <p>
+        Reputation checks only domains proved yours. <b className="text-ink">{names}</b> {waiting.length === 1 ? "is still waiting for its DNS record" : "are still waiting for their DNS records"}, so {waiting.length === 1 ? "it" : "they"} will appear here as soon as {waiting.length === 1 ? "it's" : "they're"} verified, with no extra step.
+      </p>
+      {onShowRecord && <button type="button" className="font-medium text-accent hover:underline" onClick={() => onShowRecord(waiting[0].id)}>See the record to add</button>}
+    </div>
+  );
+}
+
+function WaitingCard({ t, onShowRecord }: { t: ExtTarget; onShowRecord?: (id: string) => void }) {
+  return (
+    <li className="rounded-xl border border-dashed border-line bg-surface-1 p-4">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="truncate text-base font-semibold text-ink">{t.value}</h3>
+        <span className="shrink-0 rounded-full bg-surface-2 px-2 py-0.5 text-xs text-ink-2">Waiting for proof</span>
+      </div>
+      <p className="mt-2 text-sm text-ink-2">Email security, lookalike domains and certificates will be checked as soon as this domain is verified.</p>
+      {onShowRecord && <button type="button" className="mt-2 text-sm font-medium text-accent hover:underline" onClick={() => onShowRecord(t.id)}>Show the record to add</button>}
+    </li>
+  );
+}
+
+export default function ReputationPanel({ waiting = [], onShowRecord }: { waiting?: ExtTarget[]; onShowRecord?: (id: string) => void }) {
   const { can } = useAuth();
   const { data, error, loading, reload } = useApi(loadReputation, [], 8000);
   const ov = useApi(externalApi.overview, []);
@@ -119,8 +144,13 @@ export default function ReputationPanel() {
       {msg && <p role="status" className="rounded border border-line bg-surface-2 px-3 py-2 text-sm text-ink-2">{msg}</p>}
       {run && (run.status === "failed" || run.status === "partial") && run.message && <p className="text-sm text-ink-2">{run.message}</p>}
       <ErrorNote error={error} />
+      {waiting.length > 0 && <WaitingBanner waiting={waiting} onShowRecord={onShowRecord} />}
 
-      {summary.domains.length === 0 ? (
+      {summary.domains.length === 0 && waiting.length > 0 ? (
+        <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3" aria-label="Domains waiting for proof">
+          {waiting.map((t) => <WaitingCard key={t.id} t={t} onShowRecord={onShowRecord} />)}
+        </ul>
+      ) : summary.domains.length === 0 ? (
         <section className="rounded-xl border border-line bg-surface-1">
           <Empty icon={Globe2} title="No verified domains yet" action={<Link to="/attack-surface?tab=targets" className="rounded border border-line bg-surface-2 px-3 py-1.5 text-sm font-medium text-ink hover:bg-line">Go to Domains &amp; IPs</Link>}>
             We only check domains you have proved are yours. Add a domain and prove it in Domains &amp; IPs, then come back here.
@@ -129,13 +159,14 @@ export default function ReputationPanel() {
       ) : (
         <>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <Stat label="Domains checked" value={domains.length} sub="all proved yours" />
+            <Stat label="Domains checked" value={domains.length} sub={waiting.length > 0 ? `${waiting.length} more waiting for proof` : "all proved yours"} />
             <Stat label="Email can be faked" value={noneYet ? "-" : fakeable.length} sub={fakeable.length ? `${fakeable[0].domain}: ${emailFakeable(fakeable[0], findings)}` : noneYet ? "Waiting for the first check" : "No domain affected"} />
             <Stat label="Lookalike domains" value={noneYet ? "-" : lookalikeCount} sub={noneYet ? "Waiting for the first check" : `${withMail} can receive email`} />
             <Stat label="New certificates" value={noneYet ? "-" : certs} sub={noneYet ? "Waiting for the first check" : "from an issuer not seen before"} />
           </div>
           <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3" aria-label="Domains">
             {domains.map((d) => <DomainCard key={d.domain} d={d} findings={findings} />)}
+            {waiting.map((t) => <WaitingCard key={t.id} t={t} onShowRecord={onShowRecord} />)}
           </ul>
           <p className="text-xs text-ink-3">
             Grades: A is 90 or more, F is below 50.{summary.checks.blocklists_enabled ? "" : " Blocklist checks are not switched on."}

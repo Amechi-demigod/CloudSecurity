@@ -6,6 +6,7 @@ import { errMsg } from "../lib/externalUi";
 import { SCAN_ZONE, utcToZone, zoneToUtc } from "../lib/scanWindow";
 import { useApi } from "../lib/useApi";
 import { useUrlState } from "../lib/useUrlState";
+import { DefaultPasswordConsent } from "./addTargets";
 import { Button, Empty, ErrorNote, Modal, Pill, PillRow, type PillTone } from "./ui";
 
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
@@ -29,6 +30,8 @@ export function ScanSettingsDialog({ t, onClose, onSaved }: { t: ExtTarget; onCl
   const [anyTime, setAnyTime] = useState(!hasWindow);
   const [from, setFrom] = useState(hasWindow ? utcToZone(t.window_start_hour as number) : 1);
   const [to, setTo] = useState(hasWindow ? utcToZone(t.window_end_hour as number) : 5);
+  const [passwords, setPasswords] = useState(t.default_password_checks);
+  const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -36,6 +39,7 @@ export function ScanSettingsDialog({ t, onClose, onSaved }: { t: ExtTarget; onCl
     setBusy(true);
     setErr(null);
     try {
+      if (passwords !== t.default_password_checks) await externalApi.setDefaultPasswords(t.id, passwords, passwords);
       if (profile !== t.scan_profile) await externalApi.setScanProfile(t.id, profile);
       const start = anyTime ? null : zoneToUtc(from);
       const end = anyTime ? null : zoneToUtc(to);
@@ -89,12 +93,25 @@ export function ScanSettingsDialog({ t, onClose, onSaved }: { t: ExtTarget; onCl
           {!anyTime && from === to && <p role="alert" className="text-xs text-sev-high">Choose two different hours, or pick Any time.</p>}
           <p className="text-xs text-ink-3">Scheduled scans wait for this window. &quot;Scan now&quot; and retests still run straight away.</p>
         </fieldset>
+        <div className="rounded border border-line bg-surface-2 p-3">
+          <label className="flex items-start gap-2">
+            <input type="checkbox" className="mt-1" checked={passwords} onChange={(e) => (e.target.checked ? setConsent(true) : setPasswords(false))} />
+            <span>
+              <span className="font-medium text-ink">Check for vendor default passwords (optional)</span>
+              <span className="block text-xs text-ink-3">
+                Off by default. Tries a few well-known default logins on HTTP Basic admin pages, slowly, and stops at the first success. The passwords tried are never stored or shown.
+                {t.consent_by && ` Enabled by ${t.consent_by} on ${when(t.consent_at as string)}.`}
+              </span>
+            </span>
+          </label>
+        </div>
         <ErrorNote error={err} />
         <div className="flex justify-end gap-2">
           <Button onClick={onClose}>Cancel</Button>
           <Button variant="primary" disabled={busy || (!anyTime && from === to)} onClick={() => void save()}>Save</Button>
         </div>
       </div>
+      {consent && <DefaultPasswordConsent subject={t.value} onClose={() => setConsent(false)} onConfirm={() => { setPasswords(true); setConsent(false); }} />}
     </Modal>
   );
 }

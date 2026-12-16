@@ -28,6 +28,7 @@ export interface ExtTarget {
   approval_note: string | null;
   attested_by: string | null;
   attestation: string | null;
+  attested_at: string | null;
   default_password_checks: boolean;
   consent_by: string | null;
   consent_at: string | null;
@@ -37,6 +38,17 @@ export interface ExtTarget {
   scan_profile: ExtScanProfile;
   created_at: string;
   proof: ExtProof | null;
+  /** Domains: verified | checking (re-checked every minute for 2 days) | stopped (the 2 days passed). */
+  check_state: "verified" | "checking" | "stopped" | null;
+  next_check_at: string | null;
+  verify_until: string | null;
+  last_check_reason: "wrong_code" | "not_found" | "no_answer" | "wrong_name" | null;
+  /** The DNS host recognised from the NS records; null when unknown. */
+  dns_provider: string | null;
+  scan_on_verify: boolean;
+  created_by: string | null;
+  /** The server's clock when the row was built (for countdowns). */
+  server_time: string;
 }
 
 export type ExtScanProfile = "quick" | "standard" | "deep";
@@ -314,10 +326,13 @@ const qs = (p: Record<string, string | undefined>) => {
 export const externalApi = {
   overview: () => request<ExtOverview>("/api/external/overview"),
   targets: () => request<ExtTarget[]>("/api/external/targets"),
-  addTarget: (value: string) => request<ExtTarget>("/api/external/targets", { method: "POST", ...j({ value }) }),
+  addTarget: (value: string, scan_on_verify = false) => request<ExtTarget>("/api/external/targets", { method: "POST", ...j({ value, scan_on_verify }) }),
+  checkAgain: (id: string) =>
+    request<{ verified: boolean; error?: string; reason?: string; target: ExtTarget }>(`/api/external/targets/${id}/check-again`, { method: "POST" }),
+  setScanOnVerify: (id: string, enabled: boolean) => request<ExtTarget>(`/api/external/targets/${id}/scan-on-verify`, { method: "PUT", ...j({ enabled }) }),
   removeTarget: (id: string) => request<void>(`/api/external/targets/${id}`, { method: "DELETE" }),
   verify: (id: string) =>
-    request<{ verified: boolean; method?: string; error?: string; target: ExtTarget }>(`/api/external/targets/${id}/verify`, { method: "POST" }),
+    request<{ verified: boolean; method?: string; error?: string; reason?: string; target: ExtTarget }>(`/api/external/targets/${id}/verify`, { method: "POST" }),
   requestApproval: (id: string, attestation: string) =>
     request<ExtTarget>(`/api/external/targets/${id}/request-approval`, { method: "POST", ...j({ attestation }) }),
   setDefaultPasswords: (id: string, enabled: boolean, consent: boolean) =>
