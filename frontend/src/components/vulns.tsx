@@ -86,12 +86,12 @@ export function VulnTable({
     { label: "Severity", sort: "priority", w: 110 },
     { label: "Software", sort: "software", w: 190 },
     ...(showTarget ? [{ label: "Affected", sort: "affected", w: 200 }] : []),
-    { label: "Flags", key: "flags", w: 300 },
+    { label: "Flags", key: "flags", w: 350 },
     { label: "Risk", sort: "risk", w: 170 },
     { label: "Fix", sort: "fixed", w: 130 },
   ];
   return (
-    <Table tableId="vulns-6" head={head} sort={sorted.sort} onSort={sorted.onSort} noun="vulnerabilities" pageSize={50} rowCount={rows.length}>
+    <Table tableId="vulns-7" head={head} sort={sorted.sort} onSort={sorted.onSort} noun="vulnerabilities" pageSize={50} rowCount={rows.length}>
       {sorted.rows.map((v) => (
         <tr key={v.id} className={`hover:bg-surface-2 ${v.status === "resolved" ? "opacity-60" : ""}`}>
           <td className="px-3 py-2">

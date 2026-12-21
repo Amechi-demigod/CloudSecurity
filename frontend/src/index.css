@@ -195,7 +195,7 @@ body {
 .dt-table [data-pill="medium"] { --pill-dot: var(--color-sev-medium); }
 .dt-table [data-pill="good"] { --pill-dot: var(--color-good); }
 .dt-table [data-pill="info"] { --pill-dot: var(--color-accent); }
-.dt-table [data-pill] + [data-pill] { margin-left: 6px; }
+.dt-table [data-pill]:not([data-pill-boxed]) + [data-pill]:not([data-pill-boxed]) { margin-left: 6px; }
 .dt-table tbody tr { border-bottom: 1px solid color-mix(in srgb, var(--color-line) 60%, transparent); }
 .dt-table tbody td { border-bottom: 1px solid color-mix(in srgb, var(--color-line) 60%, transparent); }
 .dt-table tbody tr:hover > td { background: var(--color-surface-2); }
