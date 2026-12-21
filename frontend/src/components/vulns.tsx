@@ -13,10 +13,11 @@ const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 function RuntimeContext({ v }: { v: Vulnerability }) {
   const rest: [string, string][] = [];
   if (!v.device_id) {
-    rest.push(v.in_use ? ["In use", "Software is running"] : ["Not running", "Installed but not running"]);
-    if (v.internet_exposed) rest.push(["Internet-facing", "Reachable from the internet"]);
-    if (v.sensitive_data_access) rest.push(["Sensitive data", "Holds or reaches sensitive data"]);
+    // Most telling first, so a narrow column still shows what matters.
     if (!v.kev && v.exploit_available) rest.push(["Exploit code public", "Public exploit code exists"]);
+    if (v.internet_exposed) rest.push(["Internet-facing", "Reachable from the internet"]);
+    rest.push(v.in_use ? ["In use", "Software is running"] : ["Not running", "Installed but not running"]);
+    if (v.sensitive_data_access) rest.push(["Sensitive data", "Holds or reaches sensitive data"]);
   }
   const title = [v.kev ? "Being exploited by attackers (CISA KEV)" : "", ...rest.map((r) => r[1])].filter(Boolean).join("; ");
   if (!v.kev && rest.length === 0) return <None />;
@@ -73,15 +74,15 @@ export function VulnTable({
   const head = [
     { label: "CVE", sort: "cve", w: 260 },
     { label: "Severity", sort: "priority", w: 110 },
-    { label: "Software", sort: "software", w: 140 },
-    { label: "Confidence", key: "confidence", w: 140 },
-    ...(showTarget ? [{ label: "Affected", sort: "affected", w: 130 }] : []),
+    { label: "Software", sort: "software", w: 190 },
+    { label: "Confidence", key: "confidence", w: 170 },
+    ...(showTarget ? [{ label: "Affected", sort: "affected", w: 200 }] : []),
     { label: "Signals", key: "flags", w: 230 },
     { label: "Risk", sort: "risk", w: 170 },
     { label: "Fix", sort: "fixed", w: 130 },
   ];
   return (
-    <Table tableId="vulns-4" head={head} sort={sorted.sort} onSort={sorted.onSort} noun="vulnerabilities" pageSize={50} rowCount={rows.length}>
+    <Table tableId="vulns-5" head={head} sort={sorted.sort} onSort={sorted.onSort} noun="vulnerabilities" pageSize={50} rowCount={rows.length}>
       {sorted.rows.map((v) => (
         <tr key={v.id} className={`hover:bg-surface-2 ${v.status === "resolved" ? "opacity-60" : ""}`}>
           <td className="px-3 py-2">

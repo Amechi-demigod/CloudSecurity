@@ -23,9 +23,9 @@ const PILL_ICON: Record<PillTone, string> = { neutral: "", critical: "!", high: 
 export function Pill({ tone = "neutral", children, title, ariaLabel, plain }: { tone?: PillTone; children: ReactNode; title?: string; ariaLabel?: string; plain?: boolean }) {
   const icon = plain ? undefined : PILL_ICON[tone];
   return (
-    <span title={title} role={ariaLabel ? "img" : undefined} aria-label={ariaLabel} className={`inline-flex h-[22px] items-center gap-1 whitespace-nowrap rounded-full border px-2 text-xs font-medium ${PILL_TONE[tone]}`}>
+    <span data-pill={tone} title={title} role={ariaLabel ? "img" : undefined} aria-label={ariaLabel} className={`inline-flex h-[22px] items-center gap-1 whitespace-nowrap rounded-full border px-2 text-xs font-medium ${PILL_TONE[tone]}`}>
       {icon && (
-        <span aria-hidden className="text-[10px] font-bold leading-none">
+        <span aria-hidden data-pill-icon className="text-[10px] font-bold leading-none">
           {icon}
         </span>
       )}

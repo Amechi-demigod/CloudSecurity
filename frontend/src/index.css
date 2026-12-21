@@ -182,7 +182,20 @@ body {
 /* The "name over a muted sub line" cells sit side by side on the one line instead. */
 .dt-table tbody td .min-w-0:has(> :nth-child(2)) { display: flex; align-items: baseline; gap: 0.5rem; min-width: 0; }
 .dt-table tbody td .min-w-0:has(> :nth-child(2)) > * { min-width: 0; }
-.dt-table tbody td .min-w-0:has(> :nth-child(2)) > :first-child { flex-shrink: 0; max-width: 75%; }
+.dt-table tbody td .min-w-0:has(> :nth-child(2)) > :first-child { flex-shrink: 0; max-width: 100%; }
+.dt-table tbody td .min-w-0:has(> :nth-child(2)) > :not(:first-child) { flex: 1 1 0; }
+/* Pills inside a table read as plain text with a small coloured dot (the dot, not a box, carries the tone). */
+.dt-table [data-pill] { border-color: transparent; background: none; padding: 0; height: auto; gap: 6px; font-size: 13px; font-weight: 500; color: var(--color-ink); }
+.dt-table [data-pill] > [data-pill-icon] { display: none; }
+.dt-table [data-pill]::before { content: ""; width: 8px; height: 8px; border-radius: 9999px; flex-shrink: 0; background: var(--pill-dot, transparent); }
+.dt-table [data-pill="neutral"] { color: var(--color-ink-2); }
+.dt-table [data-pill="neutral"]::before { display: none; }
+.dt-table [data-pill="critical"] { --pill-dot: var(--color-sev-critical); }
+.dt-table [data-pill="high"] { --pill-dot: var(--color-sev-high); }
+.dt-table [data-pill="medium"] { --pill-dot: var(--color-sev-medium); }
+.dt-table [data-pill="good"] { --pill-dot: var(--color-good); }
+.dt-table [data-pill="info"] { --pill-dot: var(--color-accent); }
+.dt-table [data-pill] + [data-pill] { margin-left: 6px; }
 .dt-table tbody tr { border-bottom: 1px solid color-mix(in srgb, var(--color-line) 60%, transparent); }
 .dt-table tbody td { border-bottom: 1px solid color-mix(in srgb, var(--color-line) 60%, transparent); }
 .dt-table tbody tr:hover > td { background: var(--color-surface-2); }
