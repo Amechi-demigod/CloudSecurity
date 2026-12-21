@@ -368,6 +368,8 @@ function Shell() {
   const { can, forbidden, dismissForbidden, platformAdmin, homeOrganization, actingAsClient } = useAuth();
   const mspHome = !!homeOrganization && !actingAsClient;
   const brand = useBrand();
+  // Router location: Shell does not re-render on navigation, so window.location here was read only at the next poll and remounted the page then.
+  const { pathname } = useLocation();
   const { data: health, error } = useApi(api.health, [], 15000);
   // This organisation's connectors (console settings, or the environment for the default one).
   const showStatus = platformAdmin;
@@ -441,7 +443,7 @@ function Shell() {
               </button>
             </div>
           )}
-          <PageErrorBoundary key={location.pathname}>
+          <PageErrorBoundary key={pathname}>
           <Routes>
             <Route path="/" element={mspHome ? <Clients /> : <DashboardPage />} />
             <Route path="/compliance" element={<Compliance />} />
