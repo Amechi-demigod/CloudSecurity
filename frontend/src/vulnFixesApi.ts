@@ -116,6 +116,7 @@ export interface CveAffectedDevice {
   os_version: string;
   current: string;
   package: string;
+  fixed_version: string | null;
   needs: string;
   state: FixState | null;
   first_seen: string | null;

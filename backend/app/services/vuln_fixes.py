@@ -568,7 +568,8 @@ def cve_detail(db: Session, cve_id: str, now: datetime | None = None) -> dict[st
             states[state["code"]] += 1
         affected.append({"device_id": d.id, "hostname": d.hostname, "device_group": d.device_group,
                          "os_name": d.os_name, "os_version": d.os_version, "current": current,
-                         "package": v.package, "needs": needs, "state": state, "first_seen": z(v.first_seen),
+                         "package": v.package, "fixed_version": v.fixed_version, "needs": needs, "state": state,
+                         "first_seen": z(v.first_seen),
                          "risk_score": v.risk_score, "os_family": d.os_family})
     assets = sorted({(v.asset.name if v.asset else v.asset_id) or "" for v in open_rows if v.asset_id})
     network = _network_affected(db, open_rows)
