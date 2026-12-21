@@ -187,7 +187,7 @@ def render_cve(detail: dict[str, Any], *, org_name: str, generated_at: datetime)
         d.para("If you can't patch today (Microsoft's published guidance)", 9, bold=True)
         for s in [*g["mitigations"], *g["workarounds"]]:
             d.bullet(s)
-    d.heading(f"Affected devices ({detail['devices_total']})")
+    d.heading(f"Affected devices ({detail['affected']['open_devices']})")
     rows = [[x["hostname"], x["os_version"] or x["os_name"], x["current"], x["needs"],
              (x["state"] or {}).get("label", "")] for x in detail["devices"][:200]]
     if rows:
