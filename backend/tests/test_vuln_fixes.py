@@ -3,6 +3,8 @@ fixture, no network), Windows CVE -> KB / build, offline degradation, fix groupi
 page, PDF exports, RBAC / audit and tenancy."""
 from __future__ import annotations
 
+import re
+import zlib
 from datetime import datetime, timedelta
 
 import pytest
@@ -272,6 +274,32 @@ def test_fixed_devices_count_as_patched(admin, fake):
 
 
 # --------------------------------------------------------------------------- CVE page facts
+def test_cve_counts_computers_not_findings(admin, fake):
+    """One CVE matching two products on the same computer (Safari and macOS, Chrome and Edge) is one
+    affected computer: the count, the device-group line and the PDF; the rows keep fixed_version for the
+    one-row-per-computer table."""
+    _, dev = new_device(admin, software=OLD_CHROME, **OLD_WIN)
+    run()
+    with db.get_session(unscoped=True) as s:
+        v = s.scalar(select(Vulnerability).where(Vulnerability.device_id == dev, Vulnerability.cve_id == "CVE-2024-7971"))
+        cols = {c.name: getattr(v, c.name) for c in Vulnerability.__table__.columns if c.name != "id"}
+        s.add(Vulnerability(**{**cols, "package": "Microsoft Edge", "version": "127.0.2651.105",
+                               "match_key": "cpe:2.3:a:microsoft:edge"}))
+        s.commit()
+    c = admin.get("/api/vulnerabilities/CVE-2024-7971").json()
+    assert c["affected"]["open_devices"] == 1 and len(c["devices"]) == 2
+    assert {x["package"] for x in c["devices"]} == {"Google Chrome", "Microsoft Edge"}
+    assert all("fixed_version" in x for x in c["devices"])
+    text = " ".join(c["business_impact"])
+    assert "Ungrouped 1" in text and "Ungrouped 2" not in text
+    r = admin.get("/api/vulnerabilities/CVE-2024-7971/report.pdf")
+    assert r.status_code == 200
+    text = b"".join(zlib.decompress(m) for m in re.findall(rb"stream\n(.*?)endstream", r.content, re.S)
+                    if m[:1] == b"x")
+    # PDF strings escape their brackets
+    assert b"Affected devices \\(1\\)" in text and b"Google Chrome" in text and b"Microsoft Edge" in text
+
+
 def test_cve_page_facts(admin, fake):
     _, dev = new_device(admin, software=[], **OLD_WIN)
     run()
