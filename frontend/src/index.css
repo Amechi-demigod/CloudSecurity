@@ -176,8 +176,13 @@ body {
 /* Shared data table (components/table). Row height, pinned columns and hidden columns are CSS so the page's
    own <tr>/<td> children need no changes. Unlayered on purpose: it must beat the px-3 py-2 utilities. */
 .dt-table { table-layout: fixed; border-collapse: separate; border-spacing: 0; }
-.dt-table td { height: 44px; padding-top: 6px; padding-bottom: 6px; vertical-align: middle; }
-.dt-table[data-density="compact"] td { height: 36px; padding-top: 4px; padding-bottom: 4px; }
+/* One line per row, always 40 px: nothing wraps; text that does not fit ends in "…" (full text in its tooltip). */
+.dt-table td { height: 40px; padding-top: 2px; padding-bottom: 2px; vertical-align: middle; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dt-table tbody td .flex-wrap { flex-wrap: nowrap; overflow: hidden; }
+/* The "name over a muted sub line" cells sit side by side on the one line instead. */
+.dt-table tbody td .min-w-0:has(> :nth-child(2)) { display: flex; align-items: baseline; gap: 0.5rem; min-width: 0; }
+.dt-table tbody td .min-w-0:has(> :nth-child(2)) > * { min-width: 0; }
+.dt-table tbody td .min-w-0:has(> :nth-child(2)) > :first-child { flex-shrink: 0; max-width: 75%; }
 .dt-table tbody tr { border-bottom: 1px solid color-mix(in srgb, var(--color-line) 60%, transparent); }
 .dt-table tbody td { border-bottom: 1px solid color-mix(in srgb, var(--color-line) 60%, transparent); }
 .dt-table tbody tr:hover > td { background: var(--color-surface-2); }

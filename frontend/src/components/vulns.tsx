@@ -1,50 +1,38 @@
 import { Link } from "react-router-dom";
-import { Activity, Bug, Database, Flame, Globe, Moon, type LucideIcon } from "lucide-react";
 import { statusLabel } from "../lib/labels";
 import type { Vulnerability, VulnStatus } from "../api";
-import { fmtAgo, fmtTime, TYPE_LABEL } from "../lib/format";
+import { fmtAgo, fmtTime, SEV_COLOR, TYPE_LABEL } from "../lib/format";
 import { SEV_RANK, useSort, type SortState } from "../lib/useSort";
 import { SOURCE_LABEL } from "../lib/vulns";
 import { ConfidenceCell } from "./confidence";
-import { Card, NameCell, None, Pill, PillRow, RiskBar, Table, TextCell, type PillTone } from "./ui";
+import { Card, NameCell, None, Pill, PillRow, RiskBar, Table, TextCell } from "./ui";
 
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
-const SEV_TONE: Record<string, PillTone> = { critical: "critical", high: "high", medium: "medium", low: "neutral" };
 
-/** A compact flag: icon + one short word, with the full meaning as tooltip and accessible name. */
-function Flag({ icon: Icon, label, meaning, tone, title }: { icon: LucideIcon; label: string; meaning: string; tone?: PillTone; title?: string }) {
-  return (
-    <Pill plain tone={tone} title={title ?? meaning} ariaLabel={meaning}>
-      <Icon aria-hidden className="h-3 w-3 shrink-0" />
-      {label}
-    </Pill>
-  );
-}
-
-/** Flags: Exploited (or Exploit), In use / Dormant, Internet, Data. They wrap onto a second line instead of clipping. */
+/** Signals as one line of text: "Exploited" in red first, then the rest ("Internet-facing · In use"), cut with "…". */
 function RuntimeContext({ v }: { v: Vulnerability }) {
-  const exploited = v.kev ? <Flag icon={Flame} tone="critical" label="Exploited" meaning="Being exploited by attackers (CISA KEV)" /> : null;
-  const wrap = "flex flex-wrap items-center gap-1";
-  if (v.device_id) return <div className={wrap}>{exploited}</div>;
-  const sensorSeen = v.in_use_source === "sensor" && v.in_use_last_seen ? `Software is running (seen by runtime sensor ${new Date(v.in_use_last_seen).toLocaleString()})` : undefined;
+  const rest: [string, string][] = [];
+  if (!v.device_id) {
+    rest.push(v.in_use ? ["In use", "Software is running"] : ["Not running", "Installed but not running"]);
+    if (v.internet_exposed) rest.push(["Internet-facing", "Reachable from the internet"]);
+    if (v.sensitive_data_access) rest.push(["Sensitive data", "Holds or reaches sensitive data"]);
+    if (!v.kev && v.exploit_available) rest.push(["Exploit code public", "Public exploit code exists"]);
+  }
+  const title = [v.kev ? "Being exploited by attackers (CISA KEV)" : "", ...rest.map((r) => r[1])].filter(Boolean).join("; ");
+  if (!v.kev && rest.length === 0) return <None />;
   return (
-    <div className={wrap}>
-      {v.in_use ? (
-        <Flag icon={Activity} tone="high" label="In use" meaning="Software is running" title={sensorSeen} />
-      ) : (
-        <Flag icon={Moon} label="Dormant" meaning="Installed but not running" />
-      )}
-      {v.internet_exposed && <Flag icon={Globe} tone="critical" label="Internet" meaning="Reachable from the internet" />}
-      {v.sensitive_data_access && <Flag icon={Database} tone="high" label="Data" meaning="Holds or reaches sensitive data" />}
-      {exploited ?? (v.exploit_available && <Flag icon={Bug} tone="medium" label="Exploit" meaning="Public exploit code exists" />)}
-    </div>
+    <span className="block overflow-hidden text-ellipsis whitespace-nowrap text-ink-2" title={title}>
+      {v.kev && <span className="font-semibold text-sev-critical">Exploited</span>}
+      {v.kev && rest.length > 0 && " · "}
+      {rest.map((r) => r[0]).join(" · ")}
+    </span>
   );
 }
 
 /** "CVSS 7.5" under the risk bar ("CVSS –" when missing). */
-export function CvssNote({ cvss, title }: { cvss: number | null | undefined; title?: string }) {
+export function CvssNote({ cvss, title, inline }: { cvss: number | null | undefined; title?: string; inline?: boolean }) {
   return (
-    <div className="mt-0.5 text-[11px] leading-tight text-ink-3" title={title}>
+    <div className={inline ? "text-xs text-ink-3" : "mt-0.5 text-[11px] leading-tight text-ink-3"} title={title}>
       CVSS {cvss == null ? "–" : cvss.toFixed(1)}
     </div>
   );
@@ -83,17 +71,17 @@ export function VulnTable({
   );
   const sorted = serverSort ? { ...serverSort, rows } : local;
   const head = [
-    { label: "CVE", sort: "cve", w: 148 },
-    { label: "Priority", sort: "priority", w: 92 },
+    { label: "CVE", sort: "cve", w: 260 },
+    { label: "Severity", sort: "priority", w: 110 },
     { label: "Software", sort: "software", w: 140 },
     { label: "Confidence", key: "confidence", w: 140 },
     ...(showTarget ? [{ label: "Affected", sort: "affected", w: 130 }] : []),
-    { label: "Flags", key: "flags", w: 250 },
-    { label: "Risk", sort: "risk", w: 110 },
-    { label: "Fix", sort: "fixed", w: 100 },
+    { label: "Signals", key: "flags", w: 230 },
+    { label: "Risk", sort: "risk", w: 170 },
+    { label: "Fix", sort: "fixed", w: 130 },
   ];
   return (
-    <Table tableId="vulns-3" head={head} sort={sorted.sort} onSort={sorted.onSort} noun="vulnerabilities" pageSize={50} rowCount={rows.length}>
+    <Table tableId="vulns-4" head={head} sort={sorted.sort} onSort={sorted.onSort} noun="vulnerabilities" pageSize={50} rowCount={rows.length}>
       {sorted.rows.map((v) => (
         <tr key={v.id} className={`hover:bg-surface-2 ${v.status === "resolved" ? "opacity-60" : ""}`}>
           <td className="px-3 py-2">
@@ -108,7 +96,10 @@ export function VulnTable({
           </td>
           <td className="px-3 py-2">
             <PillRow>
-              <Pill tone={SEV_TONE[v.priority] ?? "neutral"}>{v.priority[0].toUpperCase() + v.priority.slice(1)}</Pill>
+              <span className="inline-flex items-center gap-1.5">
+                <span aria-hidden className="h-2 w-2 shrink-0 rounded-full" style={{ background: SEV_COLOR[v.priority] }} />
+                {cap(v.priority)}
+              </span>
               {v.status === "resolved" && <Pill tone="good" title={v.resolved_at ? fmtTime(v.resolved_at) : undefined}>{statusLabel("resolved")}</Pill>}
               {v.status === "accepted" && <Pill tone="info" title="Accepted risk: not counted as open, until its end date">Accepted</Pill>}
               {v.original_severity && (
@@ -140,16 +131,20 @@ export function VulnTable({
             <RuntimeContext v={v} />
           </td>
           <td className="px-3 py-2">
-            <RiskBar value={v.risk_score} />
-            <CvssNote cvss={v.cvss} title={`${v.original_severity ? `${v.original_severity} changed to ${v.severity}` : v.severity}${v.epss != null ? ` · ${(v.epss * 100).toFixed(0)}% chance of being exploited in the next 30 days` : ""}`} />
+            <div className="flex items-center gap-2">
+              <RiskBar value={v.risk_score} />
+              <CvssNote inline cvss={v.cvss} title={`${v.original_severity ? `${v.original_severity} changed to ${v.severity}` : v.severity}${v.epss != null ? ` · ${(v.epss * 100).toFixed(0)}% chance of being exploited in the next 30 days` : ""}`} />
+            </div>
           </td>
           <td className="px-3 py-2">
+            <div className="flex items-baseline gap-2">
             {v.fixed_version ? <TextCell mono>{v.fixed_version}</TextCell> : <None />}
             {onHandle && v.status === "open" && !v.override_id && (
-              <button type="button" className="mt-0.5 text-xs font-medium text-accent hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-accent" onClick={() => onHandle(v)} aria-label={`Handle ${v.cve_id}`}>
+              <button type="button" className="shrink-0 text-xs font-medium text-accent hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-accent" onClick={() => onHandle(v)} aria-label={`Handle ${v.cve_id}`}>
                 Handle
               </button>
             )}
+            </div>
           </td>
         </tr>
       ))}
