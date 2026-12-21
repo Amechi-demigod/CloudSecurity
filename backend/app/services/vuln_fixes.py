@@ -589,8 +589,9 @@ def cve_detail(db: Session, cve_id: str, now: datetime | None = None) -> dict[st
         Device.status == "active", Device.os_family.in_(fams))) or 0
     open_dev = len({v.device_id for v in open_rows if v.device_id})
     sla = fix_due(open_first, severity, kev=kev, kev_due=kev_info.get("due"), now=now) if open_first else None
-    groups = Counter((devices[v.device_id].device_group or "Ungrouped") for v in open_rows
-                     if v.device_id in devices)
+    # per computer, not per finding: one CVE can match two products on the same machine (Safari and macOS)
+    groups = Counter((devices[d].device_group or "Ungrouped") for d in {v.device_id for v in open_rows}
+                     if d in devices)
     fixed_versions = sorted({v.fixed_version for v in cur if v.fixed_version})
     fixed_in = _fixed_in(guidance, fixed_versions)
     products = sorted({v.package for v in cur})
