@@ -185,9 +185,9 @@ body {
 .dt-table tbody td .min-w-0:has(> :nth-child(2)) > :first-child { flex-shrink: 0; max-width: 100%; }
 .dt-table tbody td .min-w-0:has(> :nth-child(2)) > :not(:first-child) { flex: 1 1 0; }
 /* Pills inside a table read as plain text with a small coloured dot (the dot, not a box, carries the tone). */
-.dt-table [data-pill] { border-color: transparent; background: none; padding: 0; height: auto; gap: 6px; font-size: 13px; font-weight: 500; color: var(--color-ink); }
-.dt-table [data-pill] > [data-pill-icon] { display: none; }
-.dt-table [data-pill]::before { content: ""; width: 8px; height: 8px; border-radius: 9999px; flex-shrink: 0; background: var(--pill-dot, transparent); }
+.dt-table [data-pill]:not([data-pill-boxed]) { border-color: transparent; background: none; padding: 0; height: auto; gap: 6px; font-size: 13px; font-weight: 500; color: var(--color-ink); }
+.dt-table [data-pill]:not([data-pill-boxed]) > [data-pill-icon] { display: none; }
+.dt-table [data-pill]:not([data-pill-boxed])::before { content: ""; width: 8px; height: 8px; border-radius: 9999px; flex-shrink: 0; background: var(--pill-dot, transparent); }
 .dt-table [data-pill="neutral"] { color: var(--color-ink-2); }
 .dt-table [data-pill="neutral"]::before { display: none; }
 .dt-table [data-pill="critical"] { --pill-dot: var(--color-sev-critical); }
