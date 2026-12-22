@@ -3,7 +3,7 @@ import { Children, isValidElement, useEffect, useId, useRef, useState, type Reac
 import { usePageParam } from "../../lib/urlState";
 import type { SortState } from "../../lib/useSort";
 import { Button, Empty } from "../ui";
-import { MAX_COL, MIN_COL, useTablePrefs, type Density } from "./prefs";
+import { MAX_COL, MIN_COL, useTablePrefs } from "./prefs";
 
 export interface ColumnObject {
   label: ReactNode;
@@ -91,6 +91,17 @@ export function Table({
   const [menuOpen, setMenuOpen] = useState(false);
   const [urlPage, setUrlPage] = usePageParam(pageParam);
   const drag = useRef<{ key: string; x: number; w: number } | null>(null);
+  // The scroll box's width: spare room goes to the last column, so resizing one column never squeezes the others
+  // (past the box's width the table grows and scrolls sideways instead).
+  const [boxW, setBoxW] = useState(0);
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(([e]) => setBoxW(Math.floor(e.contentRect.width)));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const menuRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
 
@@ -181,7 +192,6 @@ export function Table({
     delete widths[key];
     save({ ...prefs, widths });
   };
-  const setDensity = (density: Density) => save({ ...prefs, density });
   const toggleHidden = (key: string) =>
     save({ ...prefs, hidden: hiddenSet.has(key) ? prefs.hidden.filter((k) => k !== key) : [...prefs.hidden, key] });
 
@@ -250,44 +260,30 @@ export function Table({
                     </div>
                   )}
                 </div>
-                <div role="group" aria-label="Row density" className="inline-flex overflow-hidden rounded border border-line text-xs">
-                  {(["comfortable", "compact"] as const).map((d) => (
-                    <button
-                      key={d}
-                      type="button"
-                      aria-pressed={prefs.density === d}
-                      onClick={() => setDensity(d)}
-                      className={`px-2.5 py-1 font-medium capitalize focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${prefs.density === d ? "bg-accent text-white" : "bg-surface-2 text-ink-2 hover:bg-line"}`}
-                    >
-                      {d}
-                    </button>
-                  ))}
-                </div>
               </div>
             )}
           </div>
         ))}
       {hideCss && <style>{`${hideCss}{display:none}`}</style>}
-      <div className="max-h-[calc(100vh-13rem)] overflow-auto rounded-lg">
+      <div ref={boxRef} className="max-h-[calc(100vh-13rem)] overflow-auto rounded-lg">
         <table
           className={`text-left text-sm ${rich ? "dt-table" : "w-full"}`}
-          style={rich ? { width: "100%", minWidth: sumW } : undefined}
+          style={rich ? { width: Math.max(sumW, boxW) } : undefined}
           data-tid={rich ? tableId : undefined}
-          data-density={rich ? prefs.density : undefined}
-          data-pin={rich ? "" : undefined}
+                    data-pin={rich ? "" : undefined}
           data-sel={rich && selOn ? "" : undefined}
           aria-busy={loading ? true : undefined}
         >
           {rich && (
             <colgroup>
               {selOn && <col style={{ width: SELECT_W }} />}
-              {visible.map((c) => (
-                <col key={c.key} style={{ width: widthOf(c) }} />
+              {visible.map((c, i) => (
+                <col key={c.key} style={{ width: widthOf(c) + (i === visible.length - 1 ? Math.max(0, boxW - sumW) : 0) }} />
               ))}
             </colgroup>
           )}
           <thead className="sticky top-0 z-10 bg-surface-1 shadow-[inset_0_-1px_0_var(--color-line)]">
-            <tr className="text-xs uppercase tracking-wide text-ink-3">
+            <tr className="text-[13px] font-semibold text-ink-2">
               {selection && (
                 <th scope="col" className="px-3 py-2.5">
                   <input
@@ -326,7 +322,7 @@ export function Table({
                         <button
                           type="button"
                           onClick={() => onSort(col.sort!)}
-                          className={`group inline-flex items-center gap-1 rounded uppercase tracking-wide transition hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${active ? "text-ink" : ""}`}
+                          className={`group inline-flex items-center gap-1 rounded transition hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${active ? "text-ink" : ""}`}
                         >
                           {col.label}
                           {active ? (
