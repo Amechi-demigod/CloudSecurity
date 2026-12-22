@@ -114,6 +114,13 @@ class _Doc:
         return c.render(f"{self.title} - {org_name}", f"{brand} vulnerability reports", self.generated_at)
 
 
+def _needs_label(x: dict) -> str:
+    """'Safari 27.0 to 27.2' (the PDF fonts are cp1252: no arrow); Windows OS rows keep their KB wording."""
+    if x.get("fixed_version") and x["needs"].startswith("Update"):
+        return f"{x['package']} {x['current']} to {x['fixed_version']}"
+    return x["needs"]
+
+
 def _sev(d: _Doc, sev: str, label: str) -> None:
     d.need(18)
     col = SEV_COLOR.get(sev, SEV_COLOR["info"])
@@ -187,11 +194,16 @@ def render_cve(detail: dict[str, Any], *, org_name: str, generated_at: datetime)
         d.para("If you can't patch today (Microsoft's published guidance)", 9, bold=True)
         for s in [*g["mitigations"], *g["workarounds"]]:
             d.bullet(s)
-    d.heading(f"Affected devices ({detail['devices_total']})")
-    rows = [[x["hostname"], x["os_version"] or x["os_name"], x["current"], x["needs"],
-             (x["state"] or {}).get("label", "")] for x in detail["devices"][:200]]
+    d.heading(f"Affected devices ({detail['affected']['open_devices']})")
+    # one row per computer: a CVE can match several products on the same machine (Safari and macOS)
+    by_device: dict[str, list[dict]] = {}
+    for x in detail["devices"]:
+        by_device.setdefault(x["device_id"], []).append(x)
+    rows = [[xs[0]["hostname"], xs[0]["os_version"] or xs[0]["os_name"], "; ".join(_needs_label(x) for x in xs),
+             next(((x["state"] or {}).get("label", "") for x in xs if x["state"]), "")]
+            for xs in list(by_device.values())[:200]]
     if rows:
-        d.table(["Device", "OS version", "Current", "Needs", "Status"], rows, [3, 3, 2, 4, 3])
+        d.table(["Device", "OS version", "Needs updating", "Status"], rows, [3, 2, 6, 3])
     p = detail["progress"]
     d.heading("Fix progress")
     d.para(f"{p['patched']} patched of {p['total']} affected over time; {p['open']} still open "

@@ -568,7 +568,8 @@ def cve_detail(db: Session, cve_id: str, now: datetime | None = None) -> dict[st
             states[state["code"]] += 1
         affected.append({"device_id": d.id, "hostname": d.hostname, "device_group": d.device_group,
                          "os_name": d.os_name, "os_version": d.os_version, "current": current,
-                         "package": v.package, "needs": needs, "state": state, "first_seen": z(v.first_seen),
+                         "package": v.package, "fixed_version": v.fixed_version, "needs": needs, "state": state,
+                         "first_seen": z(v.first_seen),
                          "risk_score": v.risk_score, "os_family": d.os_family})
     assets = sorted({(v.asset.name if v.asset else v.asset_id) or "" for v in open_rows if v.asset_id})
     network = _network_affected(db, open_rows)
@@ -588,8 +589,9 @@ def cve_detail(db: Session, cve_id: str, now: datetime | None = None) -> dict[st
         Device.status == "active", Device.os_family.in_(fams))) or 0
     open_dev = len({v.device_id for v in open_rows if v.device_id})
     sla = fix_due(open_first, severity, kev=kev, kev_due=kev_info.get("due"), now=now) if open_first else None
-    groups = Counter((devices[v.device_id].device_group or "Ungrouped") for v in open_rows
-                     if v.device_id in devices)
+    # per computer, not per finding: one CVE can match two products on the same machine (Safari and macOS)
+    groups = Counter((devices[d].device_group or "Ungrouped") for d in {v.device_id for v in open_rows}
+                     if d in devices)
     fixed_versions = sorted({v.fixed_version for v in cur if v.fixed_version})
     fixed_in = _fixed_in(guidance, fixed_versions)
     products = sorted({v.package for v in cur})
